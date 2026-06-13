@@ -1,0 +1,16 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Logs / deps (none yet, but future-proof)
+node_modules/
+*.log
+
+# Local server cache
+__pycache__/
