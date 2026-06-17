@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Horror</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div id="hud">
+  <div id="mushroom-count"><span class="icon">🍄</span> <span id="count">0</span> / <span id="total">10</span></div>
+  <div id="clock"><span id="daynight">🌞 Day</span><br><span class="hint">WASD move · SHIFT run · C crouch · F light · E collect</span></div>
+</div>
+<div id="stamina-wrap"><div id="stamina-bar"></div></div>
+<div id="hidden-tag">H I D D E N</div>
+<div id="prompt"></div>
+<div id="message"></div>
+<div id="crosshair"></div>
+<div id="vignette"></div>
+<div id="danger"></div>
+<div id="debug"></div>
+
+<div id="overlay">
+  <h1 id="title-h1">LOADING</h1>
+  <div class="sub" id="title-sub"></div>
+  <div class="controls" id="title-controls"></div>
+  <div class="start" id="title-start">CLICK TO START</div>
+  <a href="index.html" class="back-link">‹ change map</a>
+</div>
+
+<div id="touch-ui">
+  <div id="joy"><div id="joy-knob"></div></div>
+  <div id="touch-buttons">
+    <button id="btn-run">RUN</button>
+    <button id="btn-crouch">CROUCH</button>
+    <button id="btn-light">LIGHT</button>
+    <button id="btn-collect">🍄</button>
+  </div>
+</div>
+
+<div id="jumpscare"></div>
+
+<div id="wingame">
+  <h1>YOU SURVIVED</h1>
+  <div class="win-sub">All ten gathered. You made it out.</div>
+  <div class="win-buttons">
+    <a href="index.html" class="win-btn">CHANGE MAP</a>
+    <a href="" onclick="location.reload();return false;" class="win-btn secondary">PLAY AGAIN</a>
+  </div>
+</div>
+
+<div id="gameover">
+  <h1>IT CAUGHT YOU</h1>
+  <div class="stats">Gathered: <span id="final-count">0</span> / 10</div>
+  <div class="retry">CLICK TO TRY AGAIN</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module" src="boot.js"></script>
+</body>
+</html>

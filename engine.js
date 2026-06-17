@@ -1,32 +1,25 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ============================================================
-// CONFIG — all tunable numbers in one place
+// ENGINE — shared game logic. A `level` module supplies the map.
+// Run with:  runGame(forestLevel)  /  runGame(backroomsLevel)
 // ============================================================
-const CFG = {
-  WORLD_SIZE: 360,
-  TREE_COUNT: 900,
-  GRASS_COUNT: 24000,
-  ROCK_COUNT: 120,
-  FERN_COUNT: 800,
-  BUSH_COUNT: 80,
-  LOG_COUNT: 30,
+export function runGame(level) {
+
+// ============================================================
+// CONFIG — shared defaults; the level supplies WORLD_SIZE, counts, etc.
+// ============================================================
+const CFG = Object.assign({
   MUSHROOM_TOTAL: 10,
-  FIREFLY_COUNT: 140,
-  DUST_COUNT: 300,
+  DUST_COUNT: 220,
   EYE_HEIGHT: 1.7,
   CROUCH_HEIGHT: 0.95,
   WALK_SPEED: 4.2,
   RUN_SPEED: 8.5,
   CROUCH_SPEED: 2.0,
+  JUMP_SPEED: 5.2,
+  GRAVITY: 15,
   COLLECT_RADIUS: 3.2,
   DAY_LENGTH: 240,
   ENEMY_SPEED_STALK: 3.2,
@@ -34,21 +27,16 @@ const CFG = {
   CATCH_DISTANCE: 1.7,
   ENABLE_SSAO: false,
   // --- custom stalker model (export from Blender as glTF) ---
-  STALKER_MODEL: 'models/stalker.glb',  // drop your file here; falls back to procedural if missing
-  STALKER_SCALE: 1.0,                   // tweak so model is ~3 units tall
-  STALKER_YAW: 0,                       // radians, if the model faces the wrong way
-};
+  STALKER_MODEL: 'models/stalker.glb',
+  STALKER_SCALE: 1.0,
+  STALKER_YAW: 0,
+}, level.cfg);
 
 // ============================================================
 // MOBILE — detect touch devices, scale down scene for performance
 // ============================================================
 const IS_MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-if (IS_MOBILE) {
-  Object.assign(CFG, {
-    TREE_COUNT: 350, GRASS_COUNT: 6000, FERN_COUNT: 300,
-    BUSH_COUNT: 55, ROCK_COUNT: 70, FIREFLY_COUNT: 70, DUST_COUNT: 120,
-  });
-}
+if (IS_MOBILE && level.cfgMobile) Object.assign(CFG, level.cfgMobile);
 
 // ============================================================
 // STATE — single mutable bag shared across systems
@@ -59,6 +47,7 @@ const S = {
   keys: {},
   locked: false, gameOver: false, won: false,
   crouching: false, isHidden: false, flashlightOn: false,
+  vy: 0, onGround: true,
   stamina: 100, exhausted: false,
   playerNoise: 0,
   collected: 0,
@@ -94,12 +83,7 @@ const Noise = (() => {
     return total / max;
   }
   function height(x, z) {
-    const nx = x * 0.012, nz = z * 0.012;
-    let h = fbm(nx, nz, 5) * 14 - 7;
-    h += fbm(nx * 4, nz * 4, 3) * 1.2;
-    const d = Math.sqrt(x * x + z * z) / (CFG.WORLD_SIZE * 0.55);
-    h += Math.pow(Math.max(0, d - 0.7), 2) * 40;
-    return h;
+    return level.height ? level.height(x, z, { fbm, hash }) : 0;   // map decides terrain (flat = 0)
   }
   function spot(minR = 4, maxR = CFG.WORLD_SIZE * 0.48) {
     const a = Math.random() * Math.PI * 2;
@@ -161,445 +145,40 @@ function normalTex(heightCanvas, repeat = 1, strength = 2.2) {
   return tex;
 }
 
-function createTextures() {
-  // ground albedo
-  const groundC = makeCanvas(1024, (ctx, s) => {
-    ctx.fillStyle = '#3a3225'; ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 9000; i++) {
-      const x = Math.random() * s, y = Math.random() * s, r = 2 + Math.random() * 9, t = Math.random();
-      let col;
-      if (t < 0.40)      col = `rgba(${42 + Math.random()*22|0}, ${56 + Math.random()*26|0}, ${24 + Math.random()*14|0}, 0.30)`;
-      else if (t < 0.72) col = `rgba(${58 + Math.random()*24|0}, ${46 + Math.random()*18|0}, ${30 + Math.random()*12|0}, 0.32)`;
-      else if (t < 0.90) col = `rgba(${30 + Math.random()*14|0}, ${26 + Math.random()*12|0}, ${18 + Math.random()*8|0}, 0.34)`;
-      else               col = `rgba(${96 + Math.random()*40|0}, ${82 + Math.random()*28|0}, ${48 + Math.random()*16|0}, 0.22)`;
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.ellipse(x, y, r, r * (0.5 + Math.random() * 0.5), Math.random() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = 0; i < 700; i++) {
-      const x = Math.random() * s, y = Math.random() * s;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.random() * Math.PI * 2);
-      ctx.fillStyle = `rgba(${90 + Math.random()*50|0}, ${70 + Math.random()*35|0}, ${30 + Math.random()*15|0}, 0.30)`;
-      ctx.beginPath(); ctx.ellipse(0, 0, 5 + Math.random() * 4, 2 + Math.random() * 2, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-  });
-  // ground height (for normals): soft lumps + leaf bumps
-  const groundH = makeCanvas(512, (ctx, s) => {
-    ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 2600; i++) {
-      const x = Math.random() * s, y = Math.random() * s, r = 4 + Math.random() * 26;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      const v = 90 + Math.random() * 90 | 0;
-      g.addColorStop(0, `rgba(${v},${v},${v},0.5)`);
-      g.addColorStop(1, 'rgba(128,128,128,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-
-  // bark albedo
-  const barkC = makeCanvas(512, (ctx, s) => {
-    ctx.fillStyle = '#4a3b2a'; ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 220; i++) {
-      const x = Math.random() * s, w = 3 + Math.random() * 14;
-      ctx.fillStyle = Math.random() < 0.5
-        ? `rgba(${28 + Math.random()*18|0}, ${22 + Math.random()*12|0}, ${14 + Math.random()*8|0}, 0.55)`
-        : `rgba(${88 + Math.random()*30|0}, ${70 + Math.random()*22|0}, ${48 + Math.random()*14|0}, 0.35)`;
-      ctx.fillRect(x, 0, w, s);
-    }
-    for (let i = 0; i < 90; i++) {
-      ctx.strokeStyle = `rgba(20, 15, 10, ${0.2 + Math.random() * 0.3})`;
-      ctx.lineWidth = 1 + Math.random() * 2;
-      const y = Math.random() * s, x = Math.random() * s;
-      ctx.beginPath(); ctx.moveTo(x, y);
-      ctx.lineTo(x + 20 + Math.random() * 50, y + (Math.random() - 0.5) * 14); ctx.stroke();
-    }
-  });
-  // bark height: vertical ridges
-  const barkH = makeCanvas(512, (ctx, s) => {
-    ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 260; i++) {
-      const x = Math.random() * s, w = 2 + Math.random() * 12;
-      const v = Math.random() < 0.5 ? 40 + Math.random() * 40 : 170 + Math.random() * 70;
-      ctx.fillStyle = `rgba(${v|0},${v|0},${v|0},0.5)`;
-      ctx.fillRect(x, 0, w, s);
-    }
-    for (let i = 0; i < 80; i++) {
-      ctx.strokeStyle = 'rgba(20,20,20,0.6)'; ctx.lineWidth = 1 + Math.random() * 2;
-      const y = Math.random() * s, x = Math.random() * s;
-      ctx.beginPath(); ctx.moveTo(x, y);
-      ctx.lineTo(x + 20 + Math.random() * 60, y + (Math.random() - 0.5) * 12); ctx.stroke();
-    }
-  });
-
-  // foliage alpha card (ferns)
-  const foliageC = makeCanvas(256, (ctx, s) => {
-    ctx.clearRect(0, 0, s, s);
-    for (let i = 0; i < 320; i++) {
-      const a = Math.random() * Math.PI * 2, d = Math.pow(Math.random(), 0.5) * s * 0.42;
-      const x = s / 2 + Math.cos(a) * d, y = s / 2 + Math.sin(a) * d;
-      const r = 6 + Math.random() * 16, g = 60 + Math.random() * 70;
-      ctx.fillStyle = `rgba(${g * 0.35|0}, ${g|0}, ${g * 0.30|0}, ${0.65 + Math.random() * 0.35})`;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-  // grass blades
-  const grassC = makeCanvas(128, (ctx, s) => {
-    ctx.clearRect(0, 0, s, s);
-    for (let i = 0; i < 14; i++) {
-      const x = 8 + Math.random() * (s - 16), w = 2.5 + Math.random() * 3.5;
-      const h = s * (0.55 + Math.random() * 0.45), lean = (Math.random() - 0.5) * 26, g = 70 + Math.random() * 80;
-      ctx.fillStyle = `rgba(${g * 0.42|0}, ${g|0}, ${g * 0.3|0}, 0.95)`;
-      ctx.beginPath(); ctx.moveTo(x - w / 2, s);
-      ctx.quadraticCurveTo(x - w / 4 + lean / 2, s - h * 0.6, x + lean, s - h);
-      ctx.quadraticCurveTo(x + w / 4 + lean / 2, s - h * 0.6, x + w / 2, s);
-      ctx.closePath(); ctx.fill();
-    }
-  });
-
-  const bark = albedoTex(barkC); bark.repeat.set(2, 4);
-  const barkN = normalTex(barkH, 1); barkN.repeat.set(2, 4);
-  const foliage = albedoTex(foliageC); foliage.wrapS = foliage.wrapT = THREE.ClampToEdgeWrapping;
-  const grass = albedoTex(grassC); grass.wrapS = grass.wrapT = THREE.ClampToEdgeWrapping;
-
-  return {
-    ground: albedoTex(groundC, 28),
-    groundN: normalTex(groundH, 28, 1.6),
-    bark, barkN, foliage, grass,
-  };
-}
+const texHelpers = { makeCanvas, albedoTex, normalTex };
 
 // ============================================================
 // RENDERER / SCENE / CAMERA
 // ============================================================
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, IS_MOBILE ? 1.5 : 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio, IS_MOBILE ? 1.0 : 1.5));
+renderer.shadowMap.enabled = !!level.shadows;
+if (level.shadows) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x9db896, 0.011);
-scene.background = new THREE.Color(0x9db896);
+scene.fog = new THREE.FogExp2(level.fog.color, level.fog.density);
+scene.background = new THREE.Color(level.background);
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 600);
-
-const TEX = createTextures();
-
-// ============================================================
-// LIGHTS
-// ============================================================
-const hemi = new THREE.HemisphereLight(0xbfd8c2, 0x3a4a2c, 0.75);
-scene.add(hemi);
-
-const sun = new THREE.DirectionalLight(0xfff2d0, 2.6);
-sun.position.set(60, 90, 30);
-sun.castShadow = true;
-sun.shadow.mapSize.set(IS_MOBILE ? 1024 : 2048, IS_MOBILE ? 1024 : 2048);
-sun.shadow.camera.near = 10;
-sun.shadow.camera.far = 250;
-sun.shadow.camera.left = -70; sun.shadow.camera.right = 70;
-sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
-sun.shadow.bias = -0.0006;
-scene.add(sun, sun.target);
 
 const flashlight = new THREE.SpotLight(0xfff4d8, 0, 45, 0.42, 0.45, 1.4);
 scene.add(flashlight, flashlight.target);
 
 // ============================================================
-// SKY DOME — gradient + sun/moon + stars
+// MAP — the level module builds its own textures, lights, ground, world.
+// `lvl` collects whatever it wants the per-frame ambience hook to reach.
 // ============================================================
-const PAL = {
-  day:   { top: 0x6fa8d8, hor: 0xcfdcc4, fog: 0x9db896, sun: 0xfff2d0, sunI: 2.6,  hemiI: 0.75, fogD: 0.011, hemiSky: 0xbfd8c2, hemiGnd: 0x3a4a2c },
-  dusk:  { top: 0x3a3f6e, hor: 0xd8824a, fog: 0x6e5c50, sun: 0xff9a40, sunI: 1.1,  hemiI: 0.35, fogD: 0.013, hemiSky: 0x8a7a90, hemiGnd: 0x2a2a20 },
-  night: { top: 0x04060d, hor: 0x0a1220, fog: 0x05080d, sun: 0x8fa8d0, sunI: 0.22, hemiI: 0.07, fogD: 0.019, hemiSky: 0x16203a, hemiGnd: 0x040608 },
-};
-// pre-build THREE.Color instances per palette entry
-for (const k in PAL) for (const c of ['top', 'hor', 'fog', 'sun', 'hemiSky', 'hemiGnd']) PAL[k][c] = new THREE.Color(PAL[k][c]);
+const ctx = { THREE, GLTFLoader, scene, renderer, camera, S, CFG, Noise, dummy, IS_MOBILE, flashlight, tex: texHelpers, lvl: {} };
+const TEX = level.createTextures(ctx); ctx.TEX = TEX;
+level.setupLights(ctx);
+level.createGround(ctx);
+const world = level.createWorld(ctx);
 
-const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: {
-    topColor: { value: PAL.day.top.clone() },
-    horizonColor: { value: PAL.day.hor.clone() },
-    sunDir: { value: new THREE.Vector3(0, 1, 0) },
-    moonDir: { value: new THREE.Vector3(0, -1, 0) },
-    sunColor: { value: new THREE.Color(0xfff0c0) },
-    nightFactor: { value: 0 },
-  },
-  vertexShader: `
-    varying vec3 vDir;
-    void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    varying vec3 vDir;
-    uniform vec3 topColor, horizonColor, sunDir, moonDir, sunColor;
-    uniform float nightFactor;
-    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
-    void main(){
-      vec3 d = normalize(vDir);
-      float h = clamp(d.y, 0.0, 1.0);
-      vec3 col = mix(horizonColor, topColor, pow(h, 0.55));
-      float sd = max(dot(d, sunDir), 0.0);
-      col += sunColor * pow(sd, 220.0) * 1.6 * (1.0 - nightFactor);
-      col += sunColor * pow(sd, 7.0) * 0.22 * (1.0 - nightFactor);
-      float md = max(dot(d, moonDir), 0.0);
-      col += vec3(0.85,0.9,1.0) * pow(md, 900.0) * 1.4 * nightFactor;
-      col += vec3(0.5,0.6,0.8) * pow(md, 16.0) * 0.10 * nightFactor;
-      vec2 sp = d.xz / (d.y + 1.25);
-      vec2 cell = floor(sp * 160.0);
-      float star = step(0.9965, h21(cell)) * nightFactor * clamp(d.y*2.0, 0.0, 1.0);
-      col += vec3(star * (0.4 + 0.6*h21(cell+7.0)));
-      gl_FragColor = vec4(col, 1.0);
-    }`,
-});
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), skyMat));
-
-// ============================================================
-// TERRAIN
-// ============================================================
-function createTerrain() {
-  const segs = 220;
-  const geo = new THREE.PlaneGeometry(CFG.WORLD_SIZE * 1.6, CFG.WORLD_SIZE * 1.6, segs, segs);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const mossy = new THREE.Color(0x5a7040), earthy = new THREE.Color(0x6b5d42), dark = new THREE.Color(0x3d4a2e);
-  const tmp = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    pos.setY(i, Noise.height(x, z));
-    const n = Noise.fbm(x * 0.03 + 50, z * 0.03 + 50, 3);
-    tmp.copy(n < 0.45 ? dark : n < 0.7 ? mossy : earthy);
-    tmp.lerp(mossy, Noise.fbm(x * 0.1, z * 0.1, 2) * 0.5);
-    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    map: TEX.ground, normalMap: TEX.groundN, normalScale: new THREE.Vector2(0.7, 0.7),
-    vertexColors: true, roughness: 0.95, metalness: 0,
-  }));
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-}
-createTerrain();
-
-// ============================================================
-// VEGETATION + PROPS  (returns runtime handles)
-// ============================================================
-function createWorld() {
-  const treePositions = [];
-  const bushPositions = [];
-  const colliders = [];   // {x, z, r} solid footprints blocking player movement
-
-  // shared ruffled blob for canopy + bushes (smooth-shaded for softer look)
-  const blobGeo = new THREE.IcosahedronGeometry(2.4, 1);
-  {
-    const p = blobGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const v = new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i));
-      v.multiplyScalar(0.75 + Noise.hash(v.x * 13.7, v.y * 9.1 + v.z * 5.3) * 0.5);
-      p.setXYZ(i, v.x, v.y * 1.15, v.z);
-    }
-    blobGeo.computeVertexNormals();
-  }
-
-  // --- trees ---
-  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.45, 7, 8);
-  trunkGeo.translate(0, 3.5, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({
-    map: TEX.bark, normalMap: TEX.barkN, normalScale: new THREE.Vector2(1, 1),
-    roughness: 0.9, color: 0xb8a890,
-  });
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, CFG.TREE_COUNT);
-  trunks.castShadow = trunks.receiveShadow = true;
-
-  const foliageMatLow = new THREE.MeshStandardMaterial({ color: 0x2f4d22, roughness: 0.85, emissive: 0x0a1505, emissiveIntensity: 0.4 });
-  const foliageMatHigh = new THREE.MeshStandardMaterial({ color: 0x456b2d, roughness: 0.8, emissive: 0x12200a, emissiveIntensity: 0.4 });
-  const foliageLow = new THREE.InstancedMesh(blobGeo, foliageMatLow, CFG.TREE_COUNT);
-  const foliageHigh = new THREE.InstancedMesh(blobGeo, foliageMatHigh, CFG.TREE_COUNT);
-  foliageLow.castShadow = foliageHigh.castShadow = true;
-
-  const col = new THREE.Color();
-  for (let i = 0; i < CFG.TREE_COUNT; i++) {
-    const p = Noise.spot(7);
-    const scale = 0.7 + Math.random() * 1.3;
-    dummy.position.copy(p);
-    dummy.rotation.set((Math.random() - 0.5) * 0.07, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.05);
-    dummy.scale.setScalar(scale);
-    dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(p.x + (Math.random() - 0.5) * 1.2, p.y + (4.4 + Math.random()) * scale, p.z + (Math.random() - 0.5) * 1.2);
-    dummy.scale.set(scale * (0.9 + Math.random() * 0.5), scale * (0.8 + Math.random() * 0.4), scale * (0.9 + Math.random() * 0.5));
-    dummy.rotation.set(0, Math.random() * Math.PI, 0);
-    dummy.updateMatrix(); foliageLow.setMatrixAt(i, dummy.matrix);
-    col.setHSL(0.26 + Math.random() * 0.06, 0.42 + Math.random() * 0.2, 0.22 + Math.random() * 0.10);
-    foliageLow.setColorAt(i, col);
-
-    dummy.position.set(p.x + (Math.random() - 0.5), p.y + (6.2 + Math.random() * 1.4) * scale, p.z + (Math.random() - 0.5));
-    dummy.scale.set(scale * (0.6 + Math.random() * 0.4), scale * (0.55 + Math.random() * 0.35), scale * (0.6 + Math.random() * 0.4));
-    dummy.updateMatrix(); foliageHigh.setMatrixAt(i, dummy.matrix);
-    col.setHSL(0.25 + Math.random() * 0.07, 0.45 + Math.random() * 0.2, 0.26 + Math.random() * 0.12);
-    foliageHigh.setColorAt(i, col);
-
-    treePositions.push({ x: p.x, z: p.z, r: 0.5 * scale });
-    colliders.push({ x: p.x, z: p.z, r: 0.42 * scale });
-  }
-  scene.add(trunks, foliageLow, foliageHigh);
-
-  // --- grass (wind sway in vertex shader) ---
-  const bladeGeo = new THREE.PlaneGeometry(1, 1); bladeGeo.translate(0, 0.5, 0);
-  const grassMat = new THREE.MeshStandardMaterial({
-    map: TEX.grass, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide,
-    roughness: 1, color: 0xa8c080,
-  });
-  grassMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = { value: 0 };
-    grassMat.userData.shader = sh;
-    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-       vec4 wp = instanceMatrix * vec4(transformed, 1.0);
-       float sway = sin(uTime * 1.6 + wp.x * 0.35 + wp.z * 0.27) * 0.10 * transformed.y;
-       transformed.x += sway; transformed.z += sway * 0.6;`
-    );
-  };
-  const grass = new THREE.InstancedMesh(bladeGeo, grassMat, CFG.GRASS_COUNT);
-  for (let i = 0; i < CFG.GRASS_COUNT; i++) {
-    const p = Noise.spot(2);
-    dummy.position.set(p.x, p.y - 0.02, p.z);
-    dummy.rotation.set(0, Math.random() * Math.PI, 0);
-    const s = 0.5 + Math.random() * 0.9;
-    dummy.scale.set(s * (0.8 + Math.random() * 0.6), s, s);
-    dummy.updateMatrix(); grass.setMatrixAt(i, dummy.matrix);
-    col.setHSL(0.24 + Math.random() * 0.06, 0.4 + Math.random() * 0.25, 0.3 + Math.random() * 0.18);
-    grass.setColorAt(i, col);
-  }
-  scene.add(grass);
-
-  // --- ferns ---
-  const fernGeo = new THREE.PlaneGeometry(1.6, 0.8);
-  fernGeo.translate(0.7, 0.25, 0); fernGeo.rotateZ(0.45);
-  const fernMat = new THREE.MeshStandardMaterial({ map: TEX.foliage, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1, color: 0x4d7a3a });
-  const ferns = new THREE.InstancedMesh(fernGeo, fernMat, CFG.FERN_COUNT * 4);
-  let fi = 0;
-  for (let i = 0; i < CFG.FERN_COUNT; i++) {
-    const p = Noise.spot(3); const baseRot = Math.random() * Math.PI * 2; const s = 0.5 + Math.random() * 0.8;
-    for (let j = 0; j < 4; j++) {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, baseRot + j * Math.PI / 2 + (Math.random() - 0.5), 0);
-      dummy.scale.setScalar(s); dummy.updateMatrix(); ferns.setMatrixAt(fi++, dummy.matrix);
-    }
-  }
-  scene.add(ferns);
-
-  // --- hiding bushes ---
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x24381c, roughness: 0.9 });
-  const bushes = new THREE.InstancedMesh(blobGeo, bushMat, CFG.BUSH_COUNT);
-  bushes.castShadow = bushes.receiveShadow = true;
-  for (let i = 0; i < CFG.BUSH_COUNT; i++) {
-    const p = Noise.spot(6, CFG.WORLD_SIZE * 0.45);
-    dummy.position.set(p.x, p.y + 0.5, p.z);
-    dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    dummy.scale.set(0.9 + Math.random() * 0.4, 0.55 + Math.random() * 0.2, 0.9 + Math.random() * 0.4);
-    dummy.updateMatrix(); bushes.setMatrixAt(i, dummy.matrix);
-    col.setHSL(0.27 + Math.random() * 0.05, 0.4 + Math.random() * 0.15, 0.14 + Math.random() * 0.06);
-    bushes.setColorAt(i, col);
-    bushPositions.push({ x: p.x, z: p.z });
-    // small solid core: blocks walking through, but hide-radius (2.1) still reaches it
-    colliders.push({ x: p.x, z: p.z, r: 0.7 });
-  }
-  scene.add(bushes);
-
-  // --- rocks ---
-  const rockGeo = new THREE.DodecahedronGeometry(1, 1);
-  {
-    const p = rockGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const v = new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i));
-      v.multiplyScalar(0.7 + Noise.hash(v.x * 31.7, v.y * 17.3 + v.z * 11.9) * 0.55);
-      p.setXYZ(i, v.x, v.y * 0.7, v.z);
-    }
-    rockGeo.computeVertexNormals();
-  }
-  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0x7a7468, roughness: 0.95, flatShading: true }), CFG.ROCK_COUNT);
-  rocks.castShadow = rocks.receiveShadow = true;
-  for (let i = 0; i < CFG.ROCK_COUNT; i++) {
-    const p = Noise.spot(5);
-    dummy.position.set(p.x, p.y - 0.15, p.z);
-    dummy.rotation.set(Math.random() * 0.4, Math.random() * Math.PI * 2, Math.random() * 0.4);
-    const s = 0.3 + Math.pow(Math.random(), 2) * 2.2;
-    dummy.scale.set(s * (0.8 + Math.random() * 0.5), s * (0.6 + Math.random() * 0.4), s * (0.8 + Math.random() * 0.5));
-    dummy.updateMatrix(); rocks.setMatrixAt(i, dummy.matrix);
-    col.setHSL(0.1, 0.04 + Math.random() * 0.08, 0.32 + Math.random() * 0.18);
-    rocks.setColorAt(i, col);
-    if (s > 0.7) colliders.push({ x: p.x, z: p.z, r: s * 0.8 });   // skip tiny pebbles
-  }
-  scene.add(rocks);
-
-  // --- fallen logs ---
-  const logGeo = new THREE.CylinderGeometry(0.35, 0.42, 6, 8); logGeo.rotateZ(Math.PI / 2);
-  const logs = new THREE.InstancedMesh(logGeo, trunkMat.clone(), CFG.LOG_COUNT);
-  logs.castShadow = logs.receiveShadow = true;
-  for (let i = 0; i < CFG.LOG_COUNT; i++) {
-    const p = Noise.spot(8);
-    dummy.position.set(p.x, p.y + 0.25, p.z);
-    dummy.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.15);
-    dummy.scale.setScalar(0.7 + Math.random() * 0.9);
-    dummy.updateMatrix(); logs.setMatrixAt(i, dummy.matrix);
-  }
-  scene.add(logs);
-
-  // --- fireflies ---
-  const ffGeo = new THREE.BufferGeometry();
-  const ffPos = new Float32Array(CFG.FIREFLY_COUNT * 3);
-  const ffSeed = new Float32Array(CFG.FIREFLY_COUNT);
-  const ffBase = [];
-  for (let i = 0; i < CFG.FIREFLY_COUNT; i++) {
-    const p = Noise.spot(5); ffBase.push(p);
-    ffPos[i * 3] = p.x; ffPos[i * 3 + 1] = p.y + 1 + Math.random() * 2.5; ffPos[i * 3 + 2] = p.z;
-    ffSeed[i] = Math.random() * 100;
-  }
-  ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
-  const ffMat = new THREE.PointsMaterial({ color: 0xd8ffa0, size: 0.16, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  const fireflies = new THREE.Points(ffGeo, ffMat);
-  scene.add(fireflies);
-
-  // --- dust motes near camera ---
-  const dustGeo = new THREE.BufferGeometry();
-  const dustPos = new Float32Array(CFG.DUST_COUNT * 3);
-  for (let i = 0; i < CFG.DUST_COUNT; i++) {
-    dustPos[i * 3] = (Math.random() - 0.5) * 30;
-    dustPos[i * 3 + 1] = Math.random() * 8;
-    dustPos[i * 3 + 2] = (Math.random() - 0.5) * 30;
-  }
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0xfff8e0, size: 0.035, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
-  scene.add(dust);
-
-  function update(t) {
-    if (grassMat.userData.shader) grassMat.userData.shader.uniforms.uTime.value = t;
-    const arr = ffGeo.attributes.position.array;
-    for (let i = 0; i < CFG.FIREFLY_COUNT; i++) {
-      const s = ffSeed[i];
-      arr[i * 3]     = ffBase[i].x + Math.sin(t * 0.4 + s) * 2.2;
-      arr[i * 3 + 1] = ffBase[i].y + 1.6 + Math.sin(t * 0.7 + s * 2.1) * 0.9;
-      arr[i * 3 + 2] = ffBase[i].z + Math.cos(t * 0.33 + s * 1.3) * 2.2;
-    }
-    ffGeo.attributes.position.needsUpdate = true;
-    ffMat.opacity = S.nightFactor * (0.55 + Math.sin(t * 1.7) * 0.3);
-    dust.position.set(S.player.x, Noise.height(S.player.x, S.player.z), S.player.z);
-    dust.rotation.y = t * 0.01;
-  }
-
-  return { treePositions, bushPositions, colliders, update };
-}
-const world = createWorld();
 
 // ============================================================
 // MUSHROOMS — collectibles with beacon beams
@@ -624,7 +203,12 @@ function createMushrooms() {
     const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xffc050, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     g.add(stem, cap, light, beam);
     g.userData = { cap, light, beam };
-    g.position.copy(Noise.spot(12, CFG.WORLD_SIZE * 0.34));
+    const cells = world.openCells;
+    let c, tries = 0;
+    do { c = cells[(Math.random() * cells.length) | 0]; tries++; }
+    while (tries < 40 && (c.x - S.player.x) ** 2 + (c.z - S.player.z) ** 2 < 20 * 20);
+    const mx = c.x + (Math.random() - 0.5) * 2, mz = c.z + (Math.random() - 0.5) * 2;
+    g.position.set(mx, Noise.height(mx, mz), mz);
     group.add(g);
     list.push({ obj: g, collected: false });
   }
@@ -648,24 +232,58 @@ const mushrooms = createMushrooms();
 // ============================================================
 function createCreature() {
   const enemy = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.95 });
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 1.7, 4, 10), skin); body.position.y = 1.55;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), skin); head.position.set(0, 2.75, 0.06); head.scale.set(0.85, 1.25, 0.9);
-  const armGeo = new THREE.CylinderGeometry(0.06, 0.045, 1.5, 6);
-  const armL = new THREE.Mesh(armGeo, skin); armL.position.set(-0.42, 1.45, 0); armL.rotation.z = 0.12;
-  const armR = new THREE.Mesh(armGeo, skin); armR.position.set(0.42, 1.45, 0); armR.rotation.z = -0.12;
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe8f4ff, fog: false });
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMat); eyeL.position.set(-0.09, 2.82, 0.26);
-  const eyeR = eyeL.clone(); eyeR.position.x = 0.09;
-  const eyeGlow = new THREE.PointLight(0xbfd8ff, 1.5, 6, 2); eyeGlow.position.set(0, 2.8, 0.3);
-  enemy.add(body, head, armL, armR, eyeL, eyeR, eyeGlow);
+  const suit = new THREE.MeshStandardMaterial({ color: 0x0c0c10, roughness: 0.92 });   // thin dark body
+  const skin = new THREE.MeshStandardMaterial({ color: 0xe9ebe6, roughness: 0.6 });     // pale featureless head
+
+  // tall thin torso
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 1.55, 4, 8), suit); body.position.y = 1.95;
+  // long legs
+  const legGeo = new THREE.CylinderGeometry(0.085, 0.06, 1.3, 6); legGeo.translate(0, -0.65, 0);
+  const legL = new THREE.Mesh(legGeo, suit); legL.position.set(-0.13, 1.25, 0);
+  const legR = new THREE.Mesh(legGeo, suit); legR.position.set(0.13, 1.25, 0);
+  // very long dangling arms
+  const armGeo = new THREE.CylinderGeometry(0.06, 0.04, 1.95, 6); armGeo.translate(0, -0.95, 0);
+  const armL = new THREE.Mesh(armGeo, suit); armL.position.set(-0.22, 2.5, 0); armL.rotation.z = 0.08;
+  const armR = new THREE.Mesh(armGeo, suit); armR.position.set(0.22, 2.5, 0); armR.rotation.z = -0.08;
+
+  // --- gaze: small faceless head on a pivot (can turn toward the player) ---
+  const gaze = new THREE.Group(); gaze.position.set(0, 2.7, 0);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), skin); head.position.set(0, 0.18, 0); head.scale.set(0.82, 1.08, 0.86);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xcfd8ff, fog: false });   // faint, unlit
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), eyeMat); eyeL.position.set(-0.07, 0.2, 0.16);
+  const eyeR = eyeL.clone(); eyeR.position.x = 0.07;
+  const eyeGlow = new THREE.PointLight(0xbcd0ff, 0.6, 5, 2); eyeGlow.position.set(0, 0.2, 0.2);
+  gaze.add(head, eyeL, eyeR, eyeGlow);
+  enemy.add(body, legL, legR, armL, armR, gaze);
   enemy.traverse(o => { if (o.isMesh) o.castShadow = true; });
   enemy.visible = false;
   scene.add(enemy);
 
+  // --- smoke shroud: soft puffs drifting around the creature (child → follows it) ---
+  const smokeTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(70,70,80,0.6)');
+    g.addColorStop(0.5, 'rgba(40,40,50,0.25)');
+    g.addColorStop(1, 'rgba(20,20,28,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const SMOKE_N = IS_MOBILE ? 20 : 38;
+  const smokeGeo = new THREE.BufferGeometry();
+  const smokePos = new Float32Array(SMOKE_N * 3);
+  const smokeSeed = new Float32Array(SMOKE_N);
+  for (let i = 0; i < SMOKE_N; i++) smokeSeed[i] = Math.random() * 100;
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+  const smokeMat = new THREE.PointsMaterial({ map: smokeTex, color: 0x30303a, size: 2.6, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true });
+  const smoke = new THREE.Points(smokeGeo, smokeMat);
+  smoke.frustumCulled = false;
+  enemy.add(smoke);
+
   // --- optional custom model from Blender (models/stalker.glb) ---
   // Procedural body above is the fallback/stand-in; if a glTF loads, it replaces it.
-  const proceduralParts = [body, head, armL, armR, eyeL, eyeR, eyeGlow];
+  const proceduralParts = [body, head, armL, armR, legL, legR, eyeL, eyeR, eyeGlow];   // hidden if a custom model loads
   let useModel = false, mixer = null, currentAction = null;
   const actions = {};   // keyed by lowercased clip name: walk / run / idle / scream ...
   function playClip(name) {
@@ -709,7 +327,9 @@ function createCreature() {
     active: false, state: 'stalk',
     target: new THREE.Vector3(), lastKnown: new THREE.Vector3(),
     detectTimer: 0, loseTimer: 0, retargetTimer: 0, spawnedOnce: false,
+    path: null, pathTimer: 0, pathIdx: 0, pathGoal: new THREE.Vector3(),   // A* cache
   };
+  const EYE_Y = 1.4;   // sight origin height (both ends), for LOS
   const dir = new THREE.Vector3();
   const ENEMY_RADIUS = 0.5;
   function blockedAt(x, z) {
@@ -717,20 +337,37 @@ function createCreature() {
       const dx = x - c.x, dz = z - c.z, rr = c.r + ENEMY_RADIUS;
       if (dx * dx + dz * dz < rr * rr) return true;
     }
+    const R = ENEMY_RADIUS;
+    for (const w of world.walls) {
+      if (x > w.minx - R && x < w.maxx + R && z > w.minz - R && z < w.maxz + R) return true;
+    }
     return false;
   }
 
   function pickStalkTarget() {
-    const a = Math.random() * Math.PI * 2, d = 15 + Math.random() * 45;
+    // patrol a ring around the player; ring tightens as more is gathered
+    const pr = S.collected / CFG.MUSHROOM_TOTAL;
+    const ringR = 24 - pr * 16;                 // ~24 early → ~8 near the end
+    const a = Math.random() * Math.PI * 2, d = Math.max(5, ringR + (Math.random() - 0.5) * 6);
     ai.target.set(S.player.x + Math.cos(a) * d, 0, S.player.z + Math.sin(a) * d);
   }
   function spawn(api, opts = {}) {
-    const a = Math.random() * Math.PI * 2, d = opts.dist != null ? opts.dist : 70 + Math.random() * 30;
-    enemy.position.set(S.player.x + Math.cos(a) * d, 0, S.player.z + Math.sin(a) * d);
-    enemy.position.y = Noise.height(enemy.position.x, enemy.position.z);
+    // pick an open cell at a wanted distance from the player (won't land in a wall)
+    const want = opts.dist != null ? opts.dist : 26 + Math.random() * 22;
+    const cells = world.openCells;
+    let best = null, bestErr = Infinity;
+    for (let k = 0; k < 24; k++) {
+      const c = cells[(Math.random() * cells.length) | 0];
+      if (blockedAt(c.x, c.z)) continue;
+      const dd = Math.hypot(c.x - S.player.x, c.z - S.player.z);
+      const err = Math.abs(dd - want);
+      if (err < bestErr) { bestErr = err; best = c; }
+    }
+    if (!best) best = { x: S.player.x, z: S.player.z };
+    enemy.position.set(best.x, 0, best.z);
     ai.active = true; ai.state = 'stalk'; ai.detectTimer = 0; ai.retargetTimer = 0;
     pickStalkTarget(); enemy.visible = true;
-    if (!opts.silent && !ai.spawnedOnce) { ai.spawnedOnce = true; api.showMessage('Something is out there. RUN or HIDE (crouch in bushes).', 4500); }
+    if (!opts.silent && !ai.spawnedOnce) { ai.spawnedOnce = true; api.showMessage(level.hideHint || 'Something is hunting you. RUN or HIDE (crouch to hide).', 4500); }
   }
   function despawn() { ai.active = false; enemy.visible = false; }
 
@@ -749,30 +386,37 @@ function createCreature() {
 
     const dx = S.player.x - enemy.position.x, dz = S.player.z - enemy.position.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
+    const pressure = S.collected / CFG.MUSHROOM_TOTAL;   // 0..1 — it hunts harder as you near the goal
 
-    let detectR = 10 + S.playerNoise * 30;
-    if (S.isHidden) detectR = 2.2;
-    if (S.flashlightOn) detectR += 8;
+    let sightR = 26 + pressure * 14;    // sees farther the more you've gathered
+    if (S.flashlightOn) sightR += 8;    // your light gives you away
+    // facing cone: it only sees what's in front of it — behind it you're safe
+    let toAng = Math.atan2(dx, dz) - enemy.rotation.y;
+    while (toAng > Math.PI) toAng -= Math.PI * 2;
+    while (toAng < -Math.PI) toAng += Math.PI * 2;
+    const FOV = 1.0;                     // ~115° cone of vision
+    const losClear = !world.segBlocked(enemy.position.x, enemy.position.z, S.player.x, S.player.z);
+    const inView = (Math.abs(toAng) < FOV && dist < sightR) || dist < 4;   // or right beside it
+    const canSee = !S.isHidden && inView && losClear;
 
     if (!S.devMode && ai.state !== 'chase') {
-      if (dist < detectR) {
+      if (canSee) {
         ai.detectTimer += dt;
-        if (ai.detectTimer > 0.45) { ai.state = 'chase'; ai.loseTimer = 0; api.audio.growl(); api.showMessage('IT SEES YOU — RUN!', 2000); }
-      } else ai.detectTimer = Math.max(0, ai.detectTimer - dt);
+        if (ai.detectTimer > 0.4 - pressure * 0.2) { ai.state = 'chase'; ai.loseTimer = 0; ai.lastKnown.set(S.player.x, 0, S.player.z); api.audio.growl(); api.showMessage('IT SEES YOU — RUN!', 2000); }
+      } else ai.detectTimer = Math.max(0, ai.detectTimer - dt * 0.7);
     }
 
-    let speed = CFG.ENEMY_SPEED_STALK;
+    let speed = CFG.ENEMY_SPEED_STALK * (1 + pressure * 0.7);
     if (ai.state === 'chase') {
       speed = CFG.ENEMY_SPEED_CHASE;
-      const canSee = !S.isHidden && dist < 55;
       if (canSee) { ai.target.set(S.player.x, 0, S.player.z); ai.lastKnown.copy(ai.target); ai.loseTimer = 0; }
       else {
-        ai.loseTimer += dt; ai.target.copy(ai.lastKnown);
-        if (ai.loseTimer > 3.5) { ai.state = 'search'; ai.retargetTimer = 0; ai.detectTimer = 0; }
+        ai.loseTimer += dt; ai.target.copy(ai.lastKnown);   // chase toward last place it saw you
+        if (ai.loseTimer > 2.0) { ai.state = 'search'; ai.retargetTimer = 0; ai.detectTimer = 0; api.showMessage('It lost sight of you...', 2000); }
       }
       if (dist < CFG.CATCH_DISTANCE && !S.isHidden) { api.triggerJumpscare(); return; }
     } else if (ai.state === 'search') {
-      speed = CFG.ENEMY_SPEED_STALK * 1.25;
+      speed = CFG.ENEMY_SPEED_STALK;   // searching nearby = normal pace
       ai.retargetTimer -= dt;
       if (ai.retargetTimer <= 0) {
         ai.retargetTimer = 2.5 + Math.random() * 2;
@@ -782,24 +426,47 @@ function createCreature() {
       ai.loseTimer += dt;
       if (ai.loseTimer > 14) { ai.state = 'stalk'; ai.loseTimer = 0; pickStalkTarget(); }
     } else {
+      // patrol: hurry to close the gap when far, ease to normal pace once near
+      const farBoost = Math.max(0, Math.min(1, (dist - 12) / 30));   // 0 near (≤12m) → 1 far (≥42m)
+      speed = CFG.ENEMY_SPEED_STALK * (1 + pressure * 0.7) * (1 + farBoost * 1.6);
       ai.retargetTimer -= dt;
       const tdx = ai.target.x - enemy.position.x, tdz = ai.target.z - enemy.position.z;
-      if (tdx * tdx + tdz * tdz < 4 || ai.retargetTimer <= 0) { ai.retargetTimer = 4 + Math.random() * 4; pickStalkTarget(); }
+      if (tdx * tdx + tdz * tdz < 4 || ai.retargetTimer <= 0) { ai.retargetTimer = (3.5 + Math.random() * 3.5) * (1 - pressure * 0.55); pickStalkTarget(); }
     }
 
-    dir.set(ai.target.x - enemy.position.x, 0, ai.target.z - enemy.position.z);
+    // --- navigate to ai.target via A* so it rounds corners instead of crashing walls ---
+    ai.pathTimer -= dt;
+    const goalMoved = ai.pathGoal.distanceToSquared(ai.target) > 4;
+    if (ai.pathTimer <= 0 || goalMoved || !ai.path) {
+      ai.pathTimer = 0.3;
+      ai.path = world.findPath(enemy.position.x, enemy.position.z, ai.target.x, ai.target.z);
+      ai.pathIdx = 0;
+      ai.pathGoal.copy(ai.target);
+    }
+    // pick the current waypoint (advance as we reach each)
+    let goalX = ai.target.x, goalZ = ai.target.z;
+    if (ai.path && ai.path.length) {
+      while (ai.pathIdx < ai.path.length - 1) {
+        const wp = ai.path[ai.pathIdx];
+        const wdx = wp.x - enemy.position.x, wdz = wp.z - enemy.position.z;
+        if (wdx * wdx + wdz * wdz < 1.4 * 1.4) ai.pathIdx++; else break;
+      }
+      const wp = ai.path[ai.pathIdx];
+      goalX = wp.x; goalZ = wp.z;
+    }
+
+    dir.set(goalX - enemy.position.x, 0, goalZ - enemy.position.z);
     const len = dir.length();
     if (len > 0.1) {
       dir.divideScalar(len);
       const stepX = dir.x * speed * dt, stepZ = dir.z * speed * dt;
       const cx = enemy.position.x, cz = enemy.position.z;
-      // try full move, else slide along whichever axis is clear
       if (!blockedAt(cx + stepX, cz + stepZ)) {
         enemy.position.x = cx + stepX; enemy.position.z = cz + stepZ;
-      } else {
+      } else {   // grazing a corner: slide along the clear axis
         if (!blockedAt(cx + stepX, cz)) enemy.position.x = cx + stepX;
         if (!blockedAt(enemy.position.x, cz + stepZ)) enemy.position.z = cz + stepZ;
-        else if (ai.state === 'stalk') pickStalkTarget();   // wedged while wandering: pick new goal
+        ai.pathTimer = 0;   // re-plan next frame
       }
       const targetRot = Math.atan2(dir.x, dir.z);
       let dr = targetRot - enemy.rotation.y;
@@ -809,18 +476,38 @@ function createCreature() {
     }
     enemy.position.y = Noise.height(enemy.position.x, enemy.position.z);
 
+    // smoke shroud: puffs swirl and rise around the creature (local coords → follow it)
+    const sarr = smokeGeo.attributes.position.array;
+    for (let i = 0; i < SMOKE_N; i++) {
+      const s = smokeSeed[i];
+      const cyc = (t * 0.25 + s) % 1;                     // 0..1 rise cycle
+      const spread = 0.6 + cyc * 1.0;
+      sarr[i * 3]     = Math.sin(t * 0.5 + s * 6.3) * spread;
+      sarr[i * 3 + 1] = 0.2 + cyc * 3.0;                  // rise from feet to ~3 units
+      sarr[i * 3 + 2] = Math.cos(t * 0.4 + s * 4.1) * spread;
+    }
+    smokeGeo.attributes.position.needsUpdate = true;
+
+    // eyes flare red the moment it sees / is chasing you; faint blue otherwise
+    const alert = canSee || ai.state === 'chase';
+    eyeMat.color.setHex(alert ? 0xff1500 : 0xcfd8ff);
+    eyeGlow.color.setHex(alert ? 0xff2a10 : 0xbcd0ff);
+    eyeGlow.intensity = alert ? 2.4 : 0.6;
+
     if (useModel) {
       if (mixer) {
         mixer.update(dt);
         playClip(ai.state === 'chase' ? 'run' : (len > 0.1 ? 'walk' : 'idle'));
       }
     } else {
-      // procedural lurch (stand-in body only)
-      const animSpeed = ai.state === 'chase' ? 14 : 7;
-      const sway = Math.sin(t * animSpeed);
-      body.rotation.z = sway * 0.06; body.position.y = 1.55 + Math.abs(sway) * 0.1;
-      head.rotation.z = sway * 0.18; head.rotation.x = ai.state === 'chase' ? 0.35 : 0.1;
-      armL.rotation.x = sway * 0.5; armR.rotation.x = -sway * 0.5;
+      // slender gait: slow long strides, swaying dangling arms, slight forward lean
+      const moving = len > 0.1;
+      const animSpeed = ai.state === 'chase' ? 9 : 4.5;
+      const sway = moving ? Math.sin(t * animSpeed) : Math.sin(t * 1.2) * 0.15;
+      legL.rotation.x = sway * 0.6; legR.rotation.x = -sway * 0.6;     // strides
+      armL.rotation.x = -sway * 0.35; armR.rotation.x = sway * 0.35;   // counter-swing
+      body.rotation.x = ai.state === 'chase' ? 0.12 : 0.04;           // lean in when hunting
+      body.position.y = 1.95 + Math.abs(sway) * 0.04;
     }
 
     if (!S.devMode && dist < 32) {
@@ -832,9 +519,9 @@ function createCreature() {
     if (S.devMode) {
       dbgRing.visible = dbgTarget.visible = true;
       dbgRing.position.set(enemy.position.x, enemy.position.y + 0.1, enemy.position.z);
-      dbgRing.scale.setScalar(detectR);
+      dbgRing.scale.setScalar(sightR);
       dbgTarget.position.set(ai.target.x, Noise.height(ai.target.x, ai.target.z) + 0.5, ai.target.z);
-      api.setDebug(`DEV MODE  (no chase)\nstate:   ${ai.state}\ndist:    ${dist.toFixed(1)} m\ndetectR: ${detectR.toFixed(1)} m\nnoise:   ${S.playerNoise.toFixed(2)}\nhidden:  ${S.isHidden}`);
+      api.setDebug(`DEV MODE  (no chase)\nstate:   ${ai.state}\ndist:    ${dist.toFixed(1)} m\nsightR:  ${sightR.toFixed(1)} m\nLOS:     ${losClear}\nhidden:  ${S.isHidden}`);
     } else hideDebug();
   }
 
@@ -866,36 +553,8 @@ function createAudio() {
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.08;
     const lg = ctx.createGain(); lg.gain.value = 0.035; lfo.connect(lg).connect(wg.gain); lfo.start();
 
-    const chirp = () => {
-      if (!ctx) return;
-      if (S.nightFactor < 0.4 && !S.gameOver) {
-        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-        const f = 2200 + Math.random() * 1800; o.frequency.setValueAtTime(f, t);
-        const n = 2 + (Math.random() * 4 | 0);
-        for (let i = 0; i < n; i++) {
-          const tt = t + i * 0.09;
-          o.frequency.setValueAtTime(f + Math.random() * 500, tt);
-          o.frequency.exponentialRampToValueAtTime(f * (0.7 + Math.random() * 0.4), tt + 0.07);
-          g.gain.setValueAtTime(0, tt); g.gain.linearRampToValueAtTime(0.025 + Math.random() * 0.02, tt + 0.015);
-          g.gain.exponentialRampToValueAtTime(0.0001, tt + 0.08);
-        }
-        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + n * 0.09 + 0.1);
-      }
-      setTimeout(chirp, 1500 + Math.random() * 6000);
-    };
-    setTimeout(chirp, 800);
-
-    const cricket = () => {
-      if (!ctx) return;
-      if (S.nightFactor > 0.6 && !S.gameOver) {
-        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-        o.frequency.value = 4200 + Math.random() * 600;
-        for (let i = 0; i < 6; i++) { const tt = t + i * 0.055; g.gain.setValueAtTime(0, tt); g.gain.linearRampToValueAtTime(0.008, tt + 0.01); g.gain.linearRampToValueAtTime(0, tt + 0.045); }
-        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.4);
-      }
-      setTimeout(cricket, 600 + Math.random() * 2500);
-    };
-    setTimeout(cricket, 2000);
+    // map-specific ambience (forest birds/crickets, backrooms fluorescent hum)
+    if (level.startAmbient) level.startAmbient(ctx, S);
   }
 
   function collect() {
@@ -969,54 +628,11 @@ const audio = createAudio();
 // POST-PROCESSING — SSAO + Bloom + grade + SMAA + ACES output
 // ============================================================
 function createPostFX() {
-  const composer = new EffectComposer(renderer);
-  const size = new THREE.Vector2(innerWidth, innerHeight);
-
-  if (CFG.ENABLE_SSAO) {
-    const ssao = new SSAOPass(scene, camera, innerWidth, innerHeight);
-    ssao.kernelRadius = 0.9;
-    ssao.minDistance = 0.002;
-    ssao.maxDistance = 0.08;
-    composer.addPass(ssao);
-  } else {
-    composer.addPass(new RenderPass(scene, camera));
-  }
-
-  const bloom = new UnrealBloomPass(size.clone(), 0.55, 0.6, 0.85);
-  composer.addPass(bloom);
-
-  const grade = new ShaderPass({
-    uniforms: {
-      tDiffuse: { value: null }, uTime: { value: 0 },
-      uVig: { value: 1.15 }, uGrain: { value: 0.05 }, uContrast: { value: 1.05 }, uSat: { value: 1.12 },
-    },
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `
-      varying vec2 vUv; uniform sampler2D tDiffuse;
-      uniform float uTime, uVig, uGrain, uContrast, uSat;
-      void main(){
-        vec4 c = texture2D(tDiffuse, vUv);
-        c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
-        float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-        c.rgb = mix(vec3(l), c.rgb, uSat);
-        float vig = smoothstep(0.9, 0.25, length(vUv - 0.5) * uVig);
-        c.rgb *= mix(0.35, 1.0, vig);
-        float g = fract(sin(dot(vUv + uTime, vec2(12.9898, 78.233))) * 43758.5453);
-        c.rgb += (g - 0.5) * uGrain;
-        gl_FragColor = c;
-      }`,
-  });
-  composer.addPass(grade);
-
-  composer.addPass(new OutputPass());
-  composer.addPass(new SMAAPass(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio()));
-
-  function setSize(w, h) { composer.setSize(w, h); bloom.resolution.set(w, h); }
-  function render(t) {
-    grade.uniforms.uTime.value = t;
-    bloom.strength = 0.5 + S.nightFactor * 0.7;   // mushrooms/eyes glow harder at night
-    composer.render();
-  }
+  // PERFORMANCE MODE: render the scene straight to screen — no EffectComposer,
+  // no bloom/SMAA/grade. Those full-screen passes were the entire framerate cost.
+  // MSAA edge smoothing still comes free from `renderer` antialias on the direct path.
+  function setSize(w, h) {}
+  function render(t) { renderer.render(scene, camera); }
   return { setSize, render };
 }
 const postfx = createPostFX();
@@ -1035,6 +651,7 @@ const UI = {
   daynight: document.getElementById('daynight'),
   jumpscare: document.getElementById('jumpscare'),
   gameover: document.getElementById('gameover'),
+  win: document.getElementById('wingame'),
   finalCount: document.getElementById('final-count'),
   debug: document.getElementById('debug'),
   touchUI: document.getElementById('touch-ui'),
@@ -1052,6 +669,9 @@ function showMessage(text, ms = 2600) {
   messageTimer = setTimeout(() => UI.message.classList.remove('show'), ms);
 }
 function setDanger(op) { UI.danger.style.opacity = op.toFixed(2); }
+
+// hand UI hooks to the level for its ambience text (day/night banner, intro line)
+ctx.ui = UI; ctx.showMessage = showMessage;
 
 // procedural rotting-face jumpscare image
 function drawScareFace() {
@@ -1260,8 +880,9 @@ function collectOne(m) {
   if (m.collected) return;
   m.collected = true; mushrooms.group.remove(m.obj);
   S.collected++; UI.count.textContent = S.collected; audio.collect();
-  if (S.collected === CFG.MUSHROOM_TOTAL) { S.won = true; showMessage('✨ All ten gathered. The forest releases you. You survived. ✨', 10000); }
-  else showMessage(`Golden mushroom found — ${CFG.MUSHROOM_TOTAL - S.collected} remain`, 2200);
+  if (S.collected === CFG.MUSHROOM_TOTAL) { S.won = true; showMessage(level.winMessage || '✨ All gathered. You made it out. ✨', 4000); document.exitPointerLock(); setTimeout(() => { if (UI.win) UI.win.style.display = 'flex'; }, 1500); }
+  else showMessage(`${level.itemName || 'Item'} found — ${CFG.MUSHROOM_TOTAL - S.collected} remain`, 2200);
+  if (!S.won && S.collected === Math.ceil(CFG.MUSHROOM_TOTAL * 0.7)) showMessage('It can feel you now — it is circling closer.', 3400);
 }
 function tryCollect() {
   for (const m of mushrooms.list) {
@@ -1272,58 +893,10 @@ function tryCollect() {
 }
 
 // ============================================================
-// DAY/NIGHT
+// DAY/NIGHT — delegated to the level (sets S.nightFactor + lights/fog)
+// The level may use UI.daynight / showMessage via ctx.ui (set below).
 // ============================================================
-const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3();
-function updateDayNight(dt) {
-  S.timeOfDay = (S.timeOfDay + dt / CFG.DAY_LENGTH) % 1;
-  if (S.devMode) S.timeOfDay = 0.25;   // lock to high noon
-  const ang = S.timeOfDay * Math.PI * 2;
-  const elev = Math.sin(ang);
-  sunDir.set(Math.cos(ang) * 0.8, elev, 0.35).normalize();
-  moonDir.copy(sunDir).multiplyScalar(-1);
-
-  S.nightFactor = THREE.MathUtils.smoothstep(-elev, 0.02, 0.20);
-  const duskW = Math.exp(-Math.pow(elev / 0.18, 2)) * (1 - S.nightFactor * 0.45);
-
-  const num = (key) => {
-    const v = PAL.day[key] + (PAL.night[key] - PAL.day[key]) * S.nightFactor;
-    return v + (PAL.dusk[key] - v) * duskW;
-  };
-  const blendColor = (target, key) => {
-    target.lerpColors(PAL.day[key], PAL.night[key], S.nightFactor);
-    target.lerp(PAL.dusk[key], duskW);
-    return target;
-  };
-
-  blendColor(scene.fog.color, 'fog');
-  scene.background.copy(scene.fog.color);
-  scene.fog.density = num('fogD');
-
-  blendColor(skyMat.uniforms.topColor.value, 'top');
-  blendColor(skyMat.uniforms.horizonColor.value, 'hor');
-  blendColor(skyMat.uniforms.sunColor.value, 'sun');
-  skyMat.uniforms.sunDir.value.copy(sunDir);
-  skyMat.uniforms.moonDir.value.copy(moonDir);
-  skyMat.uniforms.nightFactor.value = S.nightFactor;
-
-  blendColor(sun.color, 'sun');
-  sun.intensity = num('sunI');
-  blendColor(hemi.color, 'hemiSky');
-  blendColor(hemi.groundColor, 'hemiGnd');
-  hemi.intensity = num('hemiI');
-
-  const lightDir = elev > -0.05 ? sunDir : moonDir;
-  sun.position.set(S.player.x + lightDir.x * 90, Math.max(12, lightDir.y * 90 + 20), S.player.z + lightDir.z * 90);
-  sun.target.position.set(S.player.x, 0, S.player.z);
-
-  if (S.nightFactor > 0.5 && !S.wasNight) {
-    S.wasNight = true; UI.daynight.textContent = '🌙 Night';
-    showMessage('Night falls. Press F for your flashlight. Stay alert.', 4000);
-  } else if (S.nightFactor <= 0.5 && S.wasNight) {
-    S.wasNight = false; UI.daynight.textContent = '🌞 Day';
-  }
-}
+function updateDayNight(dt) { level.updateAmbience(dt, ctx); }
 
 // ============================================================
 // PLAYER MOVEMENT
@@ -1351,24 +924,24 @@ function updatePlayer(dt) {
   const isRunning = wantRun && isMoving;
 
   if (isRunning) { S.stamina -= 22 * dt; if (S.stamina <= 0) { S.stamina = 0; S.exhausted = true; } }
-  else { S.stamina = Math.min(100, S.stamina + 14 * dt); if (S.stamina > 25) S.exhausted = false; }
+  else { S.stamina = Math.min(100, S.stamina + 30 * dt); if (S.stamina > 25) S.exhausted = false; }
   UI.staminaBar.style.width = S.stamina + '%';
   UI.staminaBar.classList.toggle('low', S.stamina < 30);
 
   const speed = S.crouching ? CFG.CROUCH_SPEED : (isRunning ? CFG.RUN_SPEED : CFG.WALK_SPEED);
   if (isMoving) {
     move.normalize().multiplyScalar(speed * dt);
-    const nx = S.player.x + move.x, nz = S.player.z + move.z;
-    let blocked = false;
-    for (const c of world.colliders) {
-      const dx = nx - c.x, dz = nz - c.z, rr = c.r + 0.35;
-      if (dx * dx + dz * dz < rr * rr) { blocked = true; break; }
-    }
-    if (!blocked) {
-      const b = CFG.WORLD_SIZE * 0.5;
-      S.player.x = Math.max(-b, Math.min(b, nx));
-      S.player.z = Math.max(-b, Math.min(b, nz));
-    }
+    const PR = 0.35, b = CFG.WORLD_SIZE * 0.5 - 0.6;
+    const hits = (x, z) => {
+      for (const c of world.colliders) { const dx = x - c.x, dz = z - c.z, rr = c.r + PR; if (dx * dx + dz * dz < rr * rr) return true; }
+      for (const w of world.walls) { if (x > w.minx - PR && x < w.maxx + PR && z > w.minz - PR && z < w.maxz + PR) return true; }
+      return false;
+    };
+    let nx = Math.max(-b, Math.min(b, S.player.x + move.x));
+    let nz = Math.max(-b, Math.min(b, S.player.z + move.z));
+    if (!hits(nx, nz)) { S.player.x = nx; S.player.z = nz; }
+    else if (!hits(nx, S.player.z)) S.player.x = nx;   // slide along walls
+    else if (!hits(S.player.x, nz)) S.player.z = nz;
     S.bobPhase += dt * (isRunning ? 11 : S.crouching ? 5 : 7.5);
   }
 
@@ -1386,7 +959,11 @@ function updatePlayer(dt) {
   const groundY = Noise.height(S.player.x, S.player.z);
   const eyeH = S.crouching ? CFG.CROUCH_HEIGHT : CFG.EYE_HEIGHT;
   const bob = Math.sin(S.bobPhase) * (isMoving ? 0.055 : 0);
-  S.player.y += ((groundY + eyeH + bob) - S.player.y) * Math.min(1, dt * 12);
+  const floorY = groundY + eyeH + bob;
+  if (S.keys['Space'] && S.onGround && !S.crouching) { S.vy = CFG.JUMP_SPEED; S.onGround = false; }
+  S.vy -= CFG.GRAVITY * dt;
+  S.player.y += S.vy * dt;
+  if (S.player.y <= floorY) { S.player.y = floorY; S.vy = 0; S.onGround = true; }   // landed / on terrain
 
   let near = false;
   for (const m of mushrooms.list) {
@@ -1394,7 +971,7 @@ function updatePlayer(dt) {
     const dx = m.obj.position.x - S.player.x, dz = m.obj.position.z - S.player.z;
     if (dx * dx + dz * dz < CFG.COLLECT_RADIUS * CFG.COLLECT_RADIUS) { near = true; break; }
   }
-  UI.prompt.textContent = IS_MOBILE ? 'Tap the mushroom to collect' : 'Press E to collect';
+  UI.prompt.textContent = IS_MOBILE ? 'Tap to collect' : 'Press E to collect';
   UI.prompt.style.display = near ? 'block' : 'none';
 }
 
@@ -1435,3 +1012,5 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   postfx.setSize(innerWidth, innerHeight);
 });
+
+}   // end runGame(level)

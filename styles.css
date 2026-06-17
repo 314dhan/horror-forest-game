@@ -142,3 +142,21 @@
   #gameover h1 { font-size: 54px; font-weight: normal; letter-spacing: 10px; color: #a02020; text-shadow: 0 0 40px rgba(160,20,20,0.6); }
   #gameover .stats { margin-top: 22px; font-size: 17px; opacity: 0.8; }
   #gameover .retry { margin-top: 44px; font-size: 17px; letter-spacing: 3px; animation: pulse 2.2s infinite; }
+
+  /* HUD control hint + change-map link */
+  #clock .hint { font-size: 12px; opacity: 0.7; }
+  #overlay .back-link { display: inline-block; margin-top: 18px; color: #9aa; opacity: 0.7; text-decoration: none; font-size: 14px; }
+
+  /* win screen */
+  #wingame {
+    position: fixed; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: radial-gradient(circle, #102016 0%, #05080a 80%);
+    color: #dfeede; z-index: 50; text-align: center; padding: 24px;
+  }
+  #wingame.show { display: flex; }
+  #wingame h1 { font-size: clamp(28px, 6vw, 52px); letter-spacing: 5px; }
+  #wingame .win-sub { opacity: 0.8; }
+  #wingame .win-buttons { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  #wingame .win-btn { padding: 14px 26px; border: 1px solid rgba(255,255,255,0.3); border-radius: 10px; color: #dfeede; text-decoration: none; letter-spacing: 2px; font-weight: 700; }
+  #wingame .win-btn.secondary { border-color: rgba(255,255,255,0.15); color: #9bb; font-weight: 400; }
