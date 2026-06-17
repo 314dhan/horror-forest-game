@@ -241,9 +241,11 @@ export const forest = {
     const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0x7a7468, roughness: 0.95, flatShading: true }), CFG.ROCK_COUNT); rocks.castShadow = rocks.receiveShadow = true;
     for (let i = 0; i < CFG.ROCK_COUNT; i++) {
       const p = Noise.spot(5); dummy.position.set(p.x, p.y - 0.15, p.z); dummy.rotation.set(Math.random() * 0.4, Math.random() * Math.PI * 2, Math.random() * 0.4);
-      const s = 0.3 + Math.pow(Math.random(), 2) * 2.2; dummy.scale.set(s * (0.8 + Math.random() * 0.5), s * (0.6 + Math.random() * 0.4), s * (0.8 + Math.random() * 0.5)); dummy.updateMatrix(); rocks.setMatrixAt(i, dummy.matrix);
+      const s = 0.3 + Math.pow(Math.random(), 2) * 2.2, sy = s * (0.6 + Math.random() * 0.4);
+      dummy.scale.set(s * (0.8 + Math.random() * 0.5), sy, s * (0.8 + Math.random() * 0.5)); dummy.updateMatrix(); rocks.setMatrixAt(i, dummy.matrix);
       col.setHSL(0.1, 0.04 + Math.random() * 0.08, 0.32 + Math.random() * 0.18); rocks.setColorAt(i, col);
-      if (s > 0.4) { colliders.push({ x: p.x, z: p.z, r: s * 0.85 }); if (s > 0.7) occluders.push({ x: p.x, z: p.z, r: s * 0.9 }); }
+      // `top` = world Y of the rock's upper surface → player can stand on it once feet reach it
+      if (s > 0.4) { colliders.push({ x: p.x, z: p.z, r: s * 0.85, top: (p.y - 0.15) + sy * 0.85 }); if (s > 0.7) occluders.push({ x: p.x, z: p.z, r: s * 0.9 }); }
     }
     scene.add(rocks);
 
@@ -287,7 +289,53 @@ export const forest = {
       }
       return false;
     }
-    function findPath(sx, sz, tx, tz) { return [{ x: tx, z: tz }]; }
+
+    // --- nav grid so the stalker rounds tree clusters instead of crashing them ---
+    const NAV_CELL = 4, navHalf = CFG.WORLD_SIZE / 2, NAV_PAD = 0.5;   // pad ≈ enemy radius
+    const NAV_N = Math.ceil(CFG.WORLD_SIZE / NAV_CELL);
+    const navBlocked = new Uint8Array(NAV_N * NAV_N);
+    const navIdx = (gx, gz) => gx * NAV_N + gz;
+    const navCenter = (g) => -navHalf + NAV_CELL * (g + 0.5);
+    const navCell = (x, z) => ({
+      gx: Math.max(0, Math.min(NAV_N - 1, Math.floor((x + navHalf) / NAV_CELL))),
+      gz: Math.max(0, Math.min(NAV_N - 1, Math.floor((z + navHalf) / NAV_CELL))),
+    });
+    for (const c of colliders) {
+      const r = c.r + NAV_PAD;
+      const x0 = Math.max(0, Math.floor((c.x - r + navHalf) / NAV_CELL)), x1 = Math.min(NAV_N - 1, Math.floor((c.x + r + navHalf) / NAV_CELL));
+      const z0 = Math.max(0, Math.floor((c.z - r + navHalf) / NAV_CELL)), z1 = Math.min(NAV_N - 1, Math.floor((c.z + r + navHalf) / NAV_CELL));
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) navBlocked[navIdx(gx, gz)] = 1;
+    }
+    function findPath(sx, sz, tx, tz) {
+      const s = navCell(sx, sz), g = navCell(tx, tz);
+      const sk = navIdx(s.gx, s.gz), gk = navIdx(g.gx, g.gz);
+      if (sk === gk || navBlocked[gk]) return [{ x: tx, z: tz }];   // adjacent or goal in a tree: head straight
+      const open = [sk], came = new Map(), gScore = new Map([[sk, 0]]), fScore = new Map([[sk, 0]]), seen = new Set();
+      let guard = 0;
+      while (open.length && guard++ < 4000) {
+        let bi = 0; for (let i = 1; i < open.length; i++) if ((fScore.get(open[i]) ?? 1e9) < (fScore.get(open[bi]) ?? 1e9)) bi = i;
+        const cur = open.splice(bi, 1)[0];
+        if (cur === gk) break;
+        seen.add(cur);
+        const cgx = (cur / NAV_N) | 0, cgz = cur % NAV_N;
+        for (const [nx, nz] of [[cgx - 1, cgz], [cgx + 1, cgz], [cgx, cgz - 1], [cgx, cgz + 1]]) {
+          if (nx < 0 || nz < 0 || nx >= NAV_N || nz >= NAV_N) continue;
+          const nk = navIdx(nx, nz);
+          if (navBlocked[nk] || seen.has(nk)) continue;
+          const tent = (gScore.get(cur) ?? 1e9) + 1;
+          if (tent < (gScore.get(nk) ?? 1e9)) {
+            came.set(nk, cur); gScore.set(nk, tent);
+            fScore.set(nk, tent + Math.abs(nx - g.gx) + Math.abs(nz - g.gz));
+            if (!open.includes(nk)) open.push(nk);
+          }
+        }
+      }
+      if (!came.has(gk)) return [{ x: tx, z: tz }];   // no route found: fall back to straight line
+      const path = []; let cur = gk;
+      while (cur !== sk) { const cgx = (cur / NAV_N) | 0, cgz = cur % NAV_N; path.push({ x: navCenter(cgx), z: navCenter(cgz) }); cur = came.get(cur); }
+      path.reverse(); path.push({ x: tx, z: tz });
+      return path;
+    }
 
     return { treePositions, bushPositions, colliders, walls, openCells, update, segBlocked, findPath };
   },

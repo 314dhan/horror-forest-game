@@ -25,6 +25,8 @@ const CFG = Object.assign({
   ENEMY_SPEED_STALK: 3.2,
   ENEMY_SPEED_CHASE: 6.4,
   CATCH_DISTANCE: 1.7,
+  FLASHLIGHT_DRAIN: 6,      // battery %/s while on (~16s from full)
+  FLASHLIGHT_RECHARGE: 2.2, // battery %/s regained while off
   ENABLE_SSAO: false,
   // --- custom stalker model (export from Blender as glTF) ---
   STALKER_MODEL: 'models/stalker.glb',
@@ -49,6 +51,7 @@ const S = {
   crouching: false, isHidden: false, flashlightOn: false,
   vy: 0, onGround: true,
   stamina: 100, exhausted: false,
+  battery: 100,
   playerNoise: 0,
   collected: 0,
   timeOfDay: 0.40, nightFactor: 0, wasNight: false,
@@ -204,10 +207,17 @@ function createMushrooms() {
     g.add(stem, cap, light, beam);
     g.userData = { cap, light, beam };
     const cells = world.openCells;
-    let c, tries = 0;
-    do { c = cells[(Math.random() * cells.length) | 0]; tries++; }
-    while (tries < 40 && (c.x - S.player.x) ** 2 + (c.z - S.player.z) ** 2 < 20 * 20);
-    const mx = c.x + (Math.random() - 0.5) * 2, mz = c.z + (Math.random() - 0.5) * 2;
+    // reject spots stuck inside a collider (trunk/rock/bush) — those clip out of collect range
+    const inCollider = (x, z) => {
+      for (const cc of world.colliders) { const dx = x - cc.x, dz = z - cc.z, rr = cc.r + 1.0; if (dx * dx + dz * dz < rr * rr) return true; }
+      return false;
+    };
+    let mx, mz, tries = 0;
+    do {
+      const c = cells[(Math.random() * cells.length) | 0];
+      mx = c.x + (Math.random() - 0.5) * 2; mz = c.z + (Math.random() - 0.5) * 2;
+      tries++;
+    } while (tries < 40 && ((mx - S.player.x) ** 2 + (mz - S.player.z) ** 2 < 20 * 20 || inCollider(mx, mz)));
     g.position.set(mx, Noise.height(mx, mz), mz);
     group.add(g);
     list.push({ obj: g, collected: false });
@@ -235,26 +245,33 @@ function createCreature() {
   const suit = new THREE.MeshStandardMaterial({ color: 0x0c0c10, roughness: 0.92 });   // thin dark body
   const skin = new THREE.MeshStandardMaterial({ color: 0xe9ebe6, roughness: 0.6 });     // pale featureless head
 
-  // tall thin torso
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 1.55, 4, 8), suit); body.position.y = 1.95;
-  // long legs
-  const legGeo = new THREE.CylinderGeometry(0.085, 0.06, 1.3, 6); legGeo.translate(0, -0.65, 0);
-  const legL = new THREE.Mesh(legGeo, suit); legL.position.set(-0.13, 1.25, 0);
-  const legR = new THREE.Mesh(legGeo, suit); legR.position.set(0.13, 1.25, 0);
-  // very long dangling arms
-  const armGeo = new THREE.CylinderGeometry(0.06, 0.04, 1.95, 6); armGeo.translate(0, -0.95, 0);
-  const armL = new THREE.Mesh(armGeo, suit); armL.position.set(-0.22, 2.5, 0); armL.rotation.z = 0.08;
-  const armR = new THREE.Mesh(armGeo, suit); armR.position.set(0.22, 2.5, 0); armR.rotation.z = -0.08;
+  // ── WRAITH: a hunched, legless shroud that hovers and tapers into the smoke — no feet ──
+  // tapered robe body (lathe): flares at the shoulders, narrows to a point that never touches the ground
+  const robeProfile = [
+    [0.02, 0.35], [0.11, 0.6], [0.21, 0.95], [0.28, 1.35], [0.32, 1.85],
+    [0.33, 2.2], [0.27, 2.45], [0.15, 2.62], [0.08, 2.72],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  const body = new THREE.Mesh(new THREE.LatheGeometry(robeProfile, 14), suit);
+  body.rotation.x = 0.08;   // permanent hunch
 
-  // --- gaze: small faceless head on a pivot (can turn toward the player) ---
-  const gaze = new THREE.Group(); gaze.position.set(0, 2.7, 0);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), skin); head.position.set(0, 0.18, 0); head.scale.set(0.82, 1.08, 0.86);
+  // very long spindly arms hanging past the hem, tapering to claw points
+  const armGeo = new THREE.CylinderGeometry(0.055, 0.018, 2.1, 6); armGeo.translate(0, -1.05, 0);
+  const armL = new THREE.Mesh(armGeo, suit); armL.position.set(-0.28, 2.4, 0.06); armL.rotation.z = 0.14;
+  const armR = new THREE.Mesh(armGeo, suit); armR.position.set(0.28, 2.4, 0.06); armR.rotation.z = -0.14;
+
+  // --- gaze: elongated pale faceless head, drooping forward, hollow sockets with deep-set glow ---
+  const gaze = new THREE.Group(); gaze.position.set(0, 2.6, 0.02);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 14), skin);
+  head.position.set(0, 0.16, 0.02); head.scale.set(0.68, 1.3, 0.8); head.rotation.x = 0.28;
+  const socketMat = new THREE.MeshStandardMaterial({ color: 0x050507, roughness: 1 });
+  const socketL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), socketMat); socketL.position.set(-0.07, 0.19, 0.15); socketL.scale.set(1, 1.5, 0.7);
+  const socketR = socketL.clone(); socketR.position.x = 0.07;
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xcfd8ff, fog: false });   // faint, unlit
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), eyeMat); eyeL.position.set(-0.07, 0.2, 0.16);
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat); eyeL.position.set(-0.07, 0.19, 0.17);
   const eyeR = eyeL.clone(); eyeR.position.x = 0.07;
-  const eyeGlow = new THREE.PointLight(0xbcd0ff, 0.6, 5, 2); eyeGlow.position.set(0, 0.2, 0.2);
-  gaze.add(head, eyeL, eyeR, eyeGlow);
-  enemy.add(body, legL, legR, armL, armR, gaze);
+  const eyeGlow = new THREE.PointLight(0xbcd0ff, 0.6, 5, 2); eyeGlow.position.set(0, 0.19, 0.22);
+  gaze.add(head, socketL, socketR, eyeL, eyeR, eyeGlow);
+  enemy.add(body, armL, armR, gaze);
   enemy.traverse(o => { if (o.isMesh) o.castShadow = true; });
   enemy.visible = false;
   scene.add(enemy);
@@ -283,7 +300,7 @@ function createCreature() {
 
   // --- optional custom model from Blender (models/stalker.glb) ---
   // Procedural body above is the fallback/stand-in; if a glTF loads, it replaces it.
-  const proceduralParts = [body, head, armL, armR, legL, legR, eyeL, eyeR, eyeGlow];   // hidden if a custom model loads
+  const proceduralParts = [body, head, armL, armR, socketL, socketR, eyeL, eyeR, eyeGlow];   // hidden if a custom model loads
   let useModel = false, mixer = null, currentAction = null;
   const actions = {};   // keyed by lowercased clip name: walk / run / idle / scream ...
   function playClip(name) {
@@ -344,10 +361,18 @@ function createCreature() {
     return false;
   }
 
+  // hunt intensity: held back (farther) while ≤7 gathered, then spikes for the last stretch
+  const THREAT_THRESH = 7;
+  function threatLevel() {
+    return S.collected <= THREAT_THRESH
+      ? (S.collected / CFG.MUSHROOM_TOTAL) * 0.5            // ≤7: damped — stalker keeps its distance
+      : 0.5 + (S.collected - THREAT_THRESH) * 0.25;        // >7: closes in hard (0.75 @8, 1.0 @9)
+  }
+
   function pickStalkTarget() {
-    // patrol a ring around the player; ring tightens as more is gathered
-    const pr = S.collected / CFG.MUSHROOM_TOTAL;
-    const ringR = 24 - pr * 16;                 // ~24 early → ~8 near the end
+    // patrol a ring around the player; ring tightens past the 7-mushroom threshold
+    const pr = threatLevel();
+    const ringR = 24 - pr * 16;                 // ~18 @7 → ~12 @8 → ~8 @9
     const a = Math.random() * Math.PI * 2, d = Math.max(5, ringR + (Math.random() - 0.5) * 6);
     ai.target.set(S.player.x + Math.cos(a) * d, 0, S.player.z + Math.sin(a) * d);
   }
@@ -372,7 +397,7 @@ function createCreature() {
   function despawn() { ai.active = false; enemy.visible = false; }
 
   function update(dt, t, api) {
-    if (S.won) { despawn(); hideDebug(); return; }
+    if (S.won) { despawn(); hideDebug(); api.audio.setDread(0); return; }
 
     if (S.devMode) {
       // observation mode: always present, wanders, never hunts the player
@@ -382,11 +407,11 @@ function createCreature() {
       if (S.nightFactor > 0.6 && !ai.active && !S.gameOver) spawn(api);
       if (S.nightFactor < 0.25 && ai.active) { despawn(); api.showMessage('Dawn breaks. It retreats... for now.', 3500); }
     }
-    if (!ai.active) { api.setDanger(0); hideDebug(); return; }
+    if (!ai.active) { api.setDanger(0); api.audio.setDread(0); hideDebug(); return; }
 
     const dx = S.player.x - enemy.position.x, dz = S.player.z - enemy.position.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
-    const pressure = S.collected / CFG.MUSHROOM_TOTAL;   // 0..1 — it hunts harder as you near the goal
+    const pressure = threatLevel();   // gentle ≤7 (stays farther), spikes >7 (closes in)
 
     let sightR = 26 + pressure * 14;    // sees farther the more you've gathered
     if (S.flashlightOn) sightR += 8;    // your light gives you away
@@ -398,11 +423,16 @@ function createCreature() {
     const losClear = !world.segBlocked(enemy.position.x, enemy.position.z, S.player.x, S.player.z);
     const inView = (Math.abs(toAng) < FOV && dist < sightR) || dist < 4;   // or right beside it
     const canSee = !S.isHidden && inView && losClear;
+    // hearing: footstep noise bypasses the facing cone + walls. running gives you away ~22m,
+    // walking ~13m, crouch-walking ~5.5m, standing still ~3.3m. (S.playerNoise set in updatePlayer)
+    const HEAR_SCALE = 22;
+    const heard = !S.isHidden && dist < S.playerNoise * HEAR_SCALE;
+    const canDetect = canSee || heard;
 
     if (!S.devMode && ai.state !== 'chase') {
-      if (canSee) {
-        ai.detectTimer += dt;
-        if (ai.detectTimer > 0.4 - pressure * 0.2) { ai.state = 'chase'; ai.loseTimer = 0; ai.lastKnown.set(S.player.x, 0, S.player.z); api.audio.growl(); api.showMessage('IT SEES YOU — RUN!', 2000); }
+      if (canDetect) {
+        ai.detectTimer += dt * (canSee ? 1 : 0.55);   // sound builds suspicion slower than line of sight
+        if (ai.detectTimer > 0.4 - pressure * 0.2) { ai.state = 'chase'; ai.loseTimer = 0; ai.lastKnown.set(S.player.x, 0, S.player.z); api.audio.growl(); api.showMessage(canSee ? 'IT SEES YOU — RUN!' : 'IT HEARD YOU — RUN!', 2000); }
       } else ai.detectTimer = Math.max(0, ai.detectTimer - dt * 0.7);
     }
 
@@ -410,8 +440,9 @@ function createCreature() {
     if (ai.state === 'chase') {
       speed = CFG.ENEMY_SPEED_CHASE;
       if (canSee) { ai.target.set(S.player.x, 0, S.player.z); ai.lastKnown.copy(ai.target); ai.loseTimer = 0; }
+      else if (heard) { ai.target.set(S.player.x, 0, S.player.z); ai.lastKnown.copy(ai.target); ai.loseTimer = Math.max(0, ai.loseTimer - dt); }   // still tracking by ear
       else {
-        ai.loseTimer += dt; ai.target.copy(ai.lastKnown);   // chase toward last place it saw you
+        ai.loseTimer += dt; ai.target.copy(ai.lastKnown);   // chase toward last place it saw/heard you
         if (ai.loseTimer > 2.0) { ai.state = 'search'; ai.retargetTimer = 0; ai.detectTimer = 0; api.showMessage('It lost sight of you...', 2000); }
       }
       if (dist < CFG.CATCH_DISTANCE && !S.isHidden) { api.triggerJumpscare(); return; }
@@ -500,21 +531,24 @@ function createCreature() {
         playClip(ai.state === 'chase' ? 'run' : (len > 0.1 ? 'walk' : 'idle'));
       }
     } else {
-      // slender gait: slow long strides, swaying dangling arms, slight forward lean
+      // legless hover: drifts with a slow sway, arms swinging, head lolling — no footsteps
       const moving = len > 0.1;
-      const animSpeed = ai.state === 'chase' ? 9 : 4.5;
-      const sway = moving ? Math.sin(t * animSpeed) : Math.sin(t * 1.2) * 0.15;
-      legL.rotation.x = sway * 0.6; legR.rotation.x = -sway * 0.6;     // strides
-      armL.rotation.x = -sway * 0.35; armR.rotation.x = sway * 0.35;   // counter-swing
-      body.rotation.x = ai.state === 'chase' ? 0.12 : 0.04;           // lean in when hunting
-      body.position.y = 1.95 + Math.abs(sway) * 0.04;
+      const animSpeed = ai.state === 'chase' ? 6 : 2.6;
+      const sway = Math.sin(t * (moving ? animSpeed : 1.0));
+      armL.rotation.x = sway * 0.22; armR.rotation.x = -sway * 0.22;             // opposed arm swing
+      armL.rotation.z = 0.14 + sway * 0.05; armR.rotation.z = -0.14 - sway * 0.05;
+      body.rotation.x = ai.state === 'chase' ? 0.18 : 0.08;                      // deeper hunch when hunting
+      body.rotation.z = Math.sin(t * (moving ? animSpeed * 0.5 : 0.8)) * 0.035;  // slow side roll
+      gaze.rotation.z = Math.sin(t * 0.7) * 0.06; gaze.rotation.x = Math.sin(t * 0.9) * 0.04;   // head loll
+      enemy.position.y += 0.25 + Math.sin(t * (moving ? 3.2 : 1.5)) * 0.05;      // float above the ground
     }
 
-    if (!S.devMode && dist < 32) {
+    if (dist < 32) {
       const closeness = 1 - dist / 32;
-      api.setDanger(closeness * 0.85);
-      api.tickHeartbeat(dt, closeness);
-    } else api.setDanger(0);
+      api.audio.setDread(ai.state === 'chase' ? Math.min(1, closeness + 0.35) : closeness);   // dev mode previews it too
+      if (!S.devMode) { api.setDanger(closeness * 0.85); api.tickHeartbeat(dt, closeness); }
+      else api.setDanger(0);
+    } else { api.setDanger(0); api.audio.setDread(0); }
 
     if (S.devMode) {
       dbgRing.visible = dbgTarget.visible = true;
@@ -535,6 +569,7 @@ const creature = createCreature();
 function createAudio() {
   let ctx = null;
   let hb = 0;
+  let dread = 0, droneGain = null, droneFilter = null;
 
   function start() {
     if (ctx) return;
@@ -553,8 +588,80 @@ function createAudio() {
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.08;
     const lg = ctx.createGain(); lg.gain.value = 0.035; lfo.connect(lg).connect(wg.gain); lfo.start();
 
+    // dread drone: two detuned low saws beating against each other, behind a wobbling lowpass.
+    // Silent when the stalker is far; setDread() swells it as the creature closes in.
+    const d1 = ctx.createOscillator(); d1.type = 'sawtooth'; d1.frequency.value = 41;
+    const d2 = ctx.createOscillator(); d2.type = 'sawtooth'; d2.frequency.value = 41 * 1.013;   // ~0.5Hz beat
+    droneFilter = ctx.createBiquadFilter(); droneFilter.type = 'lowpass'; droneFilter.frequency.value = 140; droneFilter.Q.value = 7;
+    droneGain = ctx.createGain(); droneGain.gain.value = 0;
+    d1.connect(droneFilter); d2.connect(droneFilter); droneFilter.connect(droneGain).connect(ctx.destination);
+    d1.start(); d2.start();
+    const dlfo = ctx.createOscillator(); dlfo.frequency.value = 0.13;
+    const dlg = ctx.createGain(); dlg.gain.value = 55; dlfo.connect(dlg).connect(droneFilter.frequency); dlfo.start();
+
+    scheduleWhisper();
+    scheduleBreath();
+
     // map-specific ambience (forest birds/crickets, backrooms fluorescent hum)
     if (level.startAmbient) level.startAmbient(ctx, S);
+  }
+
+  // proximity dial (0 far .. 1 right behind you) — swells the drone, gates whispers/breath
+  function setDread(x) {
+    dread = Math.max(0, Math.min(1, x || 0));
+    if (!ctx || !droneGain) return;
+    const t = ctx.currentTime;
+    droneGain.gain.setTargetAtTime(dread * 0.11, t, 0.3);
+    droneFilter.frequency.setTargetAtTime(110 + dread * 340, t, 0.4);
+  }
+
+  function noiseBuf(dur) {
+    const buf = ctx.createBuffer(1, Math.max(1, (ctx.sampleRate * dur) | 0), ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  // breathy, formant-like noise sweep — sounds like a whisper just off your shoulder
+  function whisper() {
+    if (!ctx) return;
+    const t = ctx.currentTime, dur = 0.6 + Math.random() * 0.8;
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf(dur);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 4.5;
+    bp.frequency.setValueAtTime(700 + Math.random() * 900, t);
+    bp.frequency.linearRampToValueAtTime(450 + Math.random() * 500, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.045 + dread * 0.06, t + dur * 0.4);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    let tail = g;
+    if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8; g.connect(p); tail = p; }
+    n.connect(bp).connect(g); tail.connect(ctx.destination);
+    n.start(t); n.stop(t + dur);
+  }
+  function scheduleWhisper() {
+    setTimeout(() => {
+      if (ctx && dread > 0.4 && Math.random() < dread) whisper();
+      scheduleWhisper();
+    }, 4000 + Math.random() * 9000);
+  }
+
+  // slow ragged inhale — only when it's almost on top of you
+  function breath() {
+    if (!ctx) return;
+    const t = ctx.currentTime, dur = 0.5;
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf(dur);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.2;
+    bp.frequency.setValueAtTime(280, t); bp.frequency.linearRampToValueAtTime(1150, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.07, t + dur * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.connect(bp).connect(g).connect(ctx.destination); n.start(t); n.stop(t + dur);
+  }
+  function scheduleBreath() {
+    setTimeout(() => {
+      if (ctx && dread > 0.68) breath();
+      scheduleBreath();
+    }, 2600 + Math.random() * 2400);
   }
 
   function collect() {
@@ -620,7 +727,7 @@ function createAudio() {
     ns.connect(bp).connect(ng).connect(shaper); ns.start(t);
   }
 
-  return { start, collect, tickHeartbeat, growl, scream };
+  return { start, collect, tickHeartbeat, growl, scream, setDread };
 }
 const audio = createAudio();
 
@@ -646,6 +753,7 @@ const UI = {
   message: document.getElementById('message'),
   prompt: document.getElementById('prompt'),
   staminaBar: document.getElementById('stamina-bar'),
+  batteryBar: document.getElementById('battery-bar'),
   hiddenTag: document.getElementById('hidden-tag'),
   danger: document.getElementById('danger'),
   daynight: document.getElementById('daynight'),
@@ -738,6 +846,11 @@ function toggleDevMode() {
     : 'DEV MODE OFF — normal play resumes.', 3000);
 }
 
+function toggleFlashlight() {
+  if (!S.flashlightOn && S.battery <= 1) { showMessage('Flashlight dead — let it recharge.', 1500); return; }
+  S.flashlightOn = !S.flashlightOn;
+}
+
 // ============================================================
 // INPUT
 // ============================================================
@@ -772,7 +885,7 @@ document.addEventListener('keydown', (e) => {
   if (S.gameOver || !S.locked) return;
   if (e.code === 'KeyE') tryCollect();
   if (e.code === 'KeyC') S.crouching = !S.crouching;
-  if (e.code === 'KeyF') S.flashlightOn = !S.flashlightOn;
+  if (e.code === 'KeyF') toggleFlashlight();
 });
 document.addEventListener('keyup', (e) => { S.keys[e.code] = false; });
 
@@ -814,7 +927,7 @@ if (IS_MOBILE) {
   };
   bindButton('btn-run',    () => { S.touchRun = !S.touchRun; }, true);
   bindButton('btn-crouch', () => { S.crouching = !S.crouching; }, true);
-  bindButton('btn-light',  () => { S.flashlightOn = !S.flashlightOn; }, true);
+  bindButton('btn-light',  () => { toggleFlashlight(); document.getElementById('btn-light').classList.toggle('active', S.flashlightOn); }, false);
   bindButton('btn-collect', () => tryCollect(), false);
 
   const setJoy = (cx, cy, tx, ty) => {
@@ -907,6 +1020,9 @@ S.player.y = Noise.height(S.player.x, S.player.z) + CFG.EYE_HEIGHT;
 function updatePlayer(dt) {
   if (!S.locked || S.gameOver) return;
 
+  const eyeHNow = S.crouching ? CFG.CROUCH_HEIGHT : CFG.EYE_HEIGHT;
+  const feetY = S.player.y - eyeHNow;   // for climb checks: are we above an object's top?
+
   fwd.set(-Math.sin(S.yaw), 0, -Math.cos(S.yaw));
   right.set(Math.cos(S.yaw), 0, -Math.sin(S.yaw));
   // combine keyboard + touch-joystick into forward/strafe amounts
@@ -928,12 +1044,29 @@ function updatePlayer(dt) {
   UI.staminaBar.style.width = S.stamina + '%';
   UI.staminaBar.classList.toggle('low', S.stamina < 30);
 
+  // flashlight battery: drains while on, slowly recharges while off
+  if (S.flashlightOn) {
+    S.battery -= CFG.FLASHLIGHT_DRAIN * dt;
+    if (S.battery <= 0) { S.battery = 0; S.flashlightOn = false; showMessage('Your flashlight dies.', 2000); }
+  } else {
+    S.battery = Math.min(100, S.battery + CFG.FLASHLIGHT_RECHARGE * dt);
+  }
+  UI.batteryBar.style.width = S.battery + '%';
+  UI.batteryBar.classList.toggle('low', S.battery < 25);
+
   const speed = S.crouching ? CFG.CROUCH_SPEED : (isRunning ? CFG.RUN_SPEED : CFG.WALK_SPEED);
   if (isMoving) {
     move.normalize().multiplyScalar(speed * dt);
     const PR = 0.35, b = CFG.WORLD_SIZE * 0.5 - 0.6;
+    const STEP = 0.25;   // feet within this of the top = treat as standing on it, not a wall
     const hits = (x, z) => {
-      for (const c of world.colliders) { const dx = x - c.x, dz = z - c.z, rr = c.r + PR; if (dx * dx + dz * dz < rr * rr) return true; }
+      for (const c of world.colliders) {
+        const dx = x - c.x, dz = z - c.z, rr = c.r + PR;
+        if (dx * dx + dz * dz < rr * rr) {
+          if (c.top != null && feetY >= c.top - STEP) continue;   // on top / above it → walk freely
+          return true;                                            // below the top → solid wall
+        }
+      }
       for (const w of world.walls) { if (x > w.minx - PR && x < w.maxx + PR && z > w.minz - PR && z < w.maxz + PR) return true; }
       return false;
     };
@@ -957,9 +1090,17 @@ function updatePlayer(dt) {
   UI.hiddenTag.style.display = S.isHidden ? 'block' : 'none';
 
   const groundY = Noise.height(S.player.x, S.player.z);
+  // stand on a climbable object's top if we're over its footprint and our feet have cleared it
+  let standY = groundY;
+  const FP = 0.35;
+  for (const c of world.colliders) {
+    if (c.top == null || c.top <= standY) continue;
+    const dx = S.player.x - c.x, dz = S.player.z - c.z, rr = c.r + FP;
+    if (dx * dx + dz * dz < rr * rr && feetY >= c.top - 0.5) standY = c.top;
+  }
   const eyeH = S.crouching ? CFG.CROUCH_HEIGHT : CFG.EYE_HEIGHT;
   const bob = Math.sin(S.bobPhase) * (isMoving ? 0.055 : 0);
-  const floorY = groundY + eyeH + bob;
+  const floorY = standY + eyeH + bob;
   if (S.keys['Space'] && S.onGround && !S.crouching) { S.vy = CFG.JUMP_SPEED; S.onGround = false; }
   S.vy -= CFG.GRAVITY * dt;
   S.player.y += S.vy * dt;

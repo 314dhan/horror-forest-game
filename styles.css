@@ -55,6 +55,15 @@
   #stamina-bar { height: 100%; width: 100%; background: #b8d890; transition: background 0.3s; }
   #stamina-bar.low { background: #d86850; }
 
+  #battery-wrap {
+    position: fixed; bottom: 38px; left: 50%; transform: translateX(-50%);
+    width: 220px; height: 7px; background: rgba(0,0,0,0.5);
+    border: 1px solid rgba(255,255,255,0.25); border-radius: 4px;
+    z-index: 10; pointer-events: none; overflow: hidden;
+  }
+  #battery-bar { height: 100%; width: 100%; background: #ffd24a; transition: background 0.3s; }
+  #battery-bar.low { background: #d86850; }
+
   #hidden-tag {
     position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%);
     font-family: Georgia, serif; font-size: 15px; letter-spacing: 4px;
