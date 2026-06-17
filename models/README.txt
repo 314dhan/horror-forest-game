@@ -18,7 +18,7 @@ in here, refresh, and it takes over.
     * Face the creature toward +Y in Blender (Blender's forward).
       glTF export converts Blender +Y(forward)/+Z(up) to the game's
       +Z forward / +Y up. If it ends up facing backwards in-game,
-      set CFG.STALKER_YAW in game.js to Math.PI (3.14159).
+      set CFG.STALKER_YAW in engine.js to Math.PI (3.14159).
 - Apply transforms before export:  Object > Apply > All Transforms.
 
 --------------------------------------------------
@@ -54,7 +54,7 @@ File > Export > glTF 2.0 (.glb/.gltf)
 Save as:  forest-game/models/stalker.glb
 
 --------------------------------------------------
-4. TUNE IN game.js  (CFG block, top of file)
+4. TUNE IN engine.js  (CFG block, top of file)
 --------------------------------------------------
     STALKER_MODEL: 'models/stalker.glb'   // path
     STALKER_SCALE: 1.0                     // raise/lower until ~3 units tall

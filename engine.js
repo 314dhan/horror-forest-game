@@ -57,7 +57,7 @@ const S = {
   timeOfDay: 0.40, nightFactor: 0, wasNight: false,
   bobPhase: 0,
   devMode: false,
-  touchMove: { x: 0, y: 0 }, touchRun: false,   // virtual joystick + run button
+  touchMove: { x: 0, y: 0 }, touchRun: false, jumpQueued: false,   // virtual joystick + run/jump buttons
 };
 
 // ============================================================
@@ -156,8 +156,8 @@ const texHelpers = { makeCanvas, albedoTex, normalTex };
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, IS_MOBILE ? 1.0 : 1.5));
-renderer.shadowMap.enabled = !!level.shadows;
-if (level.shadows) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = !!level.shadows && !IS_MOBILE;   // shadow passes are too costly on phones
+if (renderer.shadowMap.enabled) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -574,6 +574,7 @@ function createAudio() {
   function start() {
     if (ctx) return;
     ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();   // iOS Safari starts suspended until a gesture
 
     // wind: filtered brown noise + slow swell
     const len = ctx.sampleRate * 4;
@@ -928,6 +929,7 @@ if (IS_MOBILE) {
   bindButton('btn-run',    () => { S.touchRun = !S.touchRun; }, true);
   bindButton('btn-crouch', () => { S.crouching = !S.crouching; }, true);
   bindButton('btn-light',  () => { toggleFlashlight(); document.getElementById('btn-light').classList.toggle('active', S.flashlightOn); }, false);
+  bindButton('btn-jump',   () => { S.jumpQueued = true; }, false);
   bindButton('btn-collect', () => tryCollect(), false);
 
   const setJoy = (cx, cy, tx, ty) => {
@@ -1101,7 +1103,8 @@ function updatePlayer(dt) {
   const eyeH = S.crouching ? CFG.CROUCH_HEIGHT : CFG.EYE_HEIGHT;
   const bob = Math.sin(S.bobPhase) * (isMoving ? 0.055 : 0);
   const floorY = standY + eyeH + bob;
-  if (S.keys['Space'] && S.onGround && !S.crouching) { S.vy = CFG.JUMP_SPEED; S.onGround = false; }
+  if ((S.keys['Space'] || S.jumpQueued) && S.onGround && !S.crouching) { S.vy = CFG.JUMP_SPEED; S.onGround = false; }
+  S.jumpQueued = false;   // one-shot: consume the touch-jump request each frame
   S.vy -= CFG.GRAVITY * dt;
   S.player.y += S.vy * dt;
   if (S.player.y <= floorY) { S.player.y = floorY; S.vy = 0; S.onGround = true; }   // landed / on terrain
