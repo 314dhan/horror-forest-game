@@ -186,32 +186,48 @@ const world = level.createWorld(ctx);
 // ============================================================
 // MUSHROOMS — collectibles with beacon beams
 // ============================================================
-function createMushrooms() {
+// default collectible: the glowing golden mushroom (forest / backrooms).
+// A level may override via level.buildCollectible({ THREE, beamGeo, i }) → { group, pulse(t, nightFactor) }.
+function defaultCollectible({ THREE, beamGeo }) {
+  const g = new THREE.Group();
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.15, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.8 }));
+  stem.position.y = 0.27;
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0xffb830, roughness: 0.4, emissive: 0xff9500, emissiveIntensity: 1.2 })
+  );
+  cap.position.y = 0.52; cap.scale.y = 0.75;
+  const light = new THREE.PointLight(0xffaa33, 4, 12, 2); light.position.y = 0.7;
+  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xffc050, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  g.add(stem, cap, light, beam);
+  function pulse(t, nf) {
+    const p = 1.0 + Math.sin(t * 2.4 + g.position.x) * 0.45;
+    cap.material.emissiveIntensity = p + nf * 0.8;
+    light.intensity = 3 + p * 2 + nf * 3;
+    beam.material.opacity = 0.10 + nf * 0.14 + Math.sin(t * 1.8 + g.position.z) * 0.04;
+    g.rotation.y = t * 0.4;
+  }
+  return { group: g, pulse };
+}
+
+function createCollectibles() {
   const list = [];
   const group = new THREE.Group();
   scene.add(group);
   const beamGeo = new THREE.CylinderGeometry(0.45, 0.85, 34, 10, 1, true);
   beamGeo.translate(0, 17, 0);
+  const build = level.buildCollectible || defaultCollectible;
+
+  // reject spots stuck inside a collider (trunk/rock/bush/shelf) — those clip out of collect range
+  const inCollider = (x, z) => {
+    for (const cc of world.colliders) { const dx = x - cc.x, dz = z - cc.z, rr = cc.r + 1.0; if (dx * dx + dz * dz < rr * rr) return true; }
+    return false;
+  };
 
   for (let i = 0; i < CFG.MUSHROOM_TOTAL; i++) {
-    const g = new THREE.Group();
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.15, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.8 }));
-    stem.position.y = 0.27;
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xffb830, roughness: 0.4, emissive: 0xff9500, emissiveIntensity: 1.2 })
-    );
-    cap.position.y = 0.52; cap.scale.y = 0.75;
-    const light = new THREE.PointLight(0xffaa33, 4, 12, 2); light.position.y = 0.7;
-    const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xffc050, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-    g.add(stem, cap, light, beam);
-    g.userData = { cap, light, beam };
+    const item = build({ THREE, beamGeo, i });
+    const g = item.group;
     const cells = world.openCells;
-    // reject spots stuck inside a collider (trunk/rock/bush) — those clip out of collect range
-    const inCollider = (x, z) => {
-      for (const cc of world.colliders) { const dx = x - cc.x, dz = z - cc.z, rr = cc.r + 1.0; if (dx * dx + dz * dz < rr * rr) return true; }
-      return false;
-    };
     let mx, mz, tries = 0;
     do {
       const c = cells[(Math.random() * cells.length) | 0];
@@ -220,33 +236,27 @@ function createMushrooms() {
     } while (tries < 40 && ((mx - S.player.x) ** 2 + (mz - S.player.z) ** 2 < 20 * 20 || inCollider(mx, mz)));
     g.position.set(mx, Noise.height(mx, mz), mz);
     group.add(g);
-    list.push({ obj: g, collected: false });
+    list.push({ obj: g, pulse: item.pulse, collected: false });
   }
 
   function update(t) {
-    for (const m of list) {
-      if (m.collected) continue;
-      const pulse = 1.0 + Math.sin(t * 2.4 + m.obj.position.x) * 0.45;
-      m.obj.userData.cap.material.emissiveIntensity = pulse + S.nightFactor * 0.8;
-      m.obj.userData.light.intensity = 3 + pulse * 2 + S.nightFactor * 3;
-      m.obj.userData.beam.material.opacity = 0.10 + S.nightFactor * 0.14 + Math.sin(t * 1.8 + m.obj.position.z) * 0.04;
-      m.obj.rotation.y = t * 0.4;
-    }
+    for (const m of list) { if (m.collected) continue; m.pulse(t, S.nightFactor); }
   }
   return { list, group, update };
 }
-const mushrooms = createMushrooms();
+const mushrooms = createCollectibles();
 
 // ============================================================
-// CREATURE — model + stalk/chase/search AI
+// DEFAULT CREATURE BODY — the legless hovering wraith (forest / backrooms).
+// A level may supply its own via level.createCreatureBody({ THREE, enemy, IS_MOBILE })
+// returning { proceduralParts, setAlert(alert), animate(t, { state, moving, dt }) }.
 // ============================================================
-function createCreature() {
-  const enemy = new THREE.Group();
+function defaultWraithBody({ THREE, enemy, IS_MOBILE }) {
+  const rig = new THREE.Group(); enemy.add(rig);   // body lives in a rig so it can hover without moving the AI origin
   const suit = new THREE.MeshStandardMaterial({ color: 0x0c0c10, roughness: 0.92 });   // thin dark body
   const skin = new THREE.MeshStandardMaterial({ color: 0xe9ebe6, roughness: 0.6 });     // pale featureless head
 
   // ── WRAITH: a hunched, legless shroud that hovers and tapers into the smoke — no feet ──
-  // tapered robe body (lathe): flares at the shoulders, narrows to a point that never touches the ground
   const robeProfile = [
     [0.02, 0.35], [0.11, 0.6], [0.21, 0.95], [0.28, 1.35], [0.32, 1.85],
     [0.33, 2.2], [0.27, 2.45], [0.15, 2.62], [0.08, 2.72],
@@ -254,12 +264,10 @@ function createCreature() {
   const body = new THREE.Mesh(new THREE.LatheGeometry(robeProfile, 14), suit);
   body.rotation.x = 0.08;   // permanent hunch
 
-  // very long spindly arms hanging past the hem, tapering to claw points
   const armGeo = new THREE.CylinderGeometry(0.055, 0.018, 2.1, 6); armGeo.translate(0, -1.05, 0);
   const armL = new THREE.Mesh(armGeo, suit); armL.position.set(-0.28, 2.4, 0.06); armL.rotation.z = 0.14;
   const armR = new THREE.Mesh(armGeo, suit); armR.position.set(0.28, 2.4, 0.06); armR.rotation.z = -0.14;
 
-  // --- gaze: elongated pale faceless head, drooping forward, hollow sockets with deep-set glow ---
   const gaze = new THREE.Group(); gaze.position.set(0, 2.6, 0.02);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 14), skin);
   head.position.set(0, 0.16, 0.02); head.scale.set(0.68, 1.3, 0.8); head.rotation.x = 0.28;
@@ -271,20 +279,15 @@ function createCreature() {
   const eyeR = eyeL.clone(); eyeR.position.x = 0.07;
   const eyeGlow = new THREE.PointLight(0xbcd0ff, 0.6, 5, 2); eyeGlow.position.set(0, 0.19, 0.22);
   gaze.add(head, socketL, socketR, eyeL, eyeR, eyeGlow);
-  enemy.add(body, armL, armR, gaze);
-  enemy.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  enemy.visible = false;
-  scene.add(enemy);
+  rig.add(body, armL, armR, gaze);
 
-  // --- smoke shroud: soft puffs drifting around the creature (child → follows it) ---
+  // --- smoke shroud: soft puffs drifting around the creature ---
   const smokeTex = (() => {
     const c = document.createElement('canvas'); c.width = c.height = 64;
-    const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(70,70,80,0.6)');
-    g.addColorStop(0.5, 'rgba(40,40,50,0.25)');
-    g.addColorStop(1, 'rgba(20,20,28,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+    const cx = c.getContext('2d');
+    const g = cx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(70,70,80,0.6)'); g.addColorStop(0.5, 'rgba(40,40,50,0.25)'); g.addColorStop(1, 'rgba(20,20,28,0)');
+    cx.fillStyle = g; cx.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
   })();
   const SMOKE_N = IS_MOBILE ? 20 : 38;
@@ -293,14 +296,54 @@ function createCreature() {
   const smokeSeed = new Float32Array(SMOKE_N);
   for (let i = 0; i < SMOKE_N; i++) smokeSeed[i] = Math.random() * 100;
   smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
-  const smokeMat = new THREE.PointsMaterial({ map: smokeTex, color: 0x30303a, size: 2.6, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true });
-  const smoke = new THREE.Points(smokeGeo, smokeMat);
+  const smoke = new THREE.Points(smokeGeo, new THREE.PointsMaterial({ map: smokeTex, color: 0x30303a, size: 2.6, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true }));
   smoke.frustumCulled = false;
-  enemy.add(smoke);
+  rig.add(smoke);
 
-  // --- optional custom model from Blender (models/stalker.glb) ---
-  // Procedural body above is the fallback/stand-in; if a glTF loads, it replaces it.
-  const proceduralParts = [body, head, armL, armR, socketL, socketR, eyeL, eyeR, eyeGlow];   // hidden if a custom model loads
+  const proceduralParts = [body, head, armL, armR, socketL, socketR, eyeL, eyeR, eyeGlow];
+
+  function setAlert(alert) {
+    eyeMat.color.setHex(alert ? 0xff1500 : 0xcfd8ff);
+    eyeGlow.color.setHex(alert ? 0xff2a10 : 0xbcd0ff);
+    eyeGlow.intensity = alert ? 2.4 : 0.6;
+  }
+  function animate(t, info) {
+    const moving = info.moving;
+    const animSpeed = info.state === 'chase' ? 6 : 2.6;
+    const sway = Math.sin(t * (moving ? animSpeed : 1.0));
+    armL.rotation.x = sway * 0.22; armR.rotation.x = -sway * 0.22;
+    armL.rotation.z = 0.14 + sway * 0.05; armR.rotation.z = -0.14 - sway * 0.05;
+    body.rotation.x = info.state === 'chase' ? 0.18 : 0.08;
+    body.rotation.z = Math.sin(t * (moving ? animSpeed * 0.5 : 0.8)) * 0.035;
+    gaze.rotation.z = Math.sin(t * 0.7) * 0.06; gaze.rotation.x = Math.sin(t * 0.9) * 0.04;
+    rig.position.y = 0.25 + Math.sin(t * (moving ? 3.2 : 1.5)) * 0.05;   // hover above the ground
+    const sarr = smokeGeo.attributes.position.array;
+    for (let i = 0; i < SMOKE_N; i++) {
+      const s = smokeSeed[i];
+      const cyc = (t * 0.25 + s) % 1;
+      const spread = 0.6 + cyc * 1.0;
+      sarr[i * 3] = Math.sin(t * 0.5 + s * 6.3) * spread;
+      sarr[i * 3 + 1] = 0.2 + cyc * 3.0;
+      sarr[i * 3 + 2] = Math.cos(t * 0.4 + s * 4.1) * spread;
+    }
+    smokeGeo.attributes.position.needsUpdate = true;
+  }
+  return { proceduralParts, setAlert, animate };
+}
+
+// ============================================================
+// CREATURE — model + stalk/chase/search AI
+// ============================================================
+function createCreature() {
+  const enemy = new THREE.Group();
+  enemy.visible = false;
+  scene.add(enemy);
+
+  // body: a level may supply its own creature; otherwise the default wraith
+  const body = (level.createCreatureBody || defaultWraithBody)({ THREE, enemy, IS_MOBILE, scene });
+  enemy.traverse(o => { if (o.isMesh) o.castShadow = true; });
+
+  // --- optional custom model from Blender (cfg.STALKER_MODEL); set null per-level to disable ---
   let useModel = false, mixer = null, currentAction = null;
   const actions = {};   // keyed by lowercased clip name: walk / run / idle / scream ...
   function playClip(name) {
@@ -311,7 +354,7 @@ function createCreature() {
     next.reset().fadeIn(0.25).play();
     currentAction = next;
   }
-  new GLTFLoader().load(
+  if (CFG.STALKER_MODEL) new GLTFLoader().load(
     CFG.STALKER_MODEL,
     (gltf) => {
       const model = gltf.scene;
@@ -319,7 +362,7 @@ function createCreature() {
       model.rotation.y = CFG.STALKER_YAW;
       model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
       enemy.add(model);
-      proceduralParts.forEach(p => { p.visible = false; });
+      body.proceduralParts.forEach(p => { p.visible = false; });
       useModel = true;
       if (gltf.animations.length) {
         mixer = new THREE.AnimationMixer(model);
@@ -343,7 +386,7 @@ function createCreature() {
   const ai = {
     active: false, state: 'stalk',
     target: new THREE.Vector3(), lastKnown: new THREE.Vector3(),
-    detectTimer: 0, loseTimer: 0, retargetTimer: 0, spawnedOnce: false,
+    detectTimer: 0, loseTimer: 0, retargetTimer: 0, spawnedOnce: false, stuckTimer: 0,
     path: null, pathTimer: 0, pathIdx: 0, pathGoal: new THREE.Vector3(),   // A* cache
   };
   const EYE_Y = 1.4;   // sight origin height (both ends), for LOS
@@ -488,6 +531,7 @@ function createCreature() {
 
     dir.set(goalX - enemy.position.x, 0, goalZ - enemy.position.z);
     const len = dir.length();
+    const ox = enemy.position.x, oz = enemy.position.z;   // pre-move position (for stuck detection)
     if (len > 0.1) {
       dir.divideScalar(len);
       const stepX = dir.x * speed * dt, stepZ = dir.z * speed * dt;
@@ -507,23 +551,26 @@ function createCreature() {
     }
     enemy.position.y = Noise.height(enemy.position.x, enemy.position.z);
 
-    // smoke shroud: puffs swirl and rise around the creature (local coords → follow it)
-    const sarr = smokeGeo.attributes.position.array;
-    for (let i = 0; i < SMOKE_N; i++) {
-      const s = smokeSeed[i];
-      const cyc = (t * 0.25 + s) % 1;                     // 0..1 rise cycle
-      const spread = 0.6 + cyc * 1.0;
-      sarr[i * 3]     = Math.sin(t * 0.5 + s * 6.3) * spread;
-      sarr[i * 3 + 1] = 0.2 + cyc * 3.0;                  // rise from feet to ~3 units
-      sarr[i * 3 + 2] = Math.cos(t * 0.4 + s * 4.1) * spread;
+    // STUCK GUARD: it wanted to move but barely did (jammed on geometry / a dead path).
+    // Give it a moment to wiggle free; if it can't, relocate it elsewhere on the map.
+    if (!S.devMode) {
+      const movedSq = (enemy.position.x - ox) ** 2 + (enemy.position.z - oz) ** 2;
+      const wantsToMove = len > 0.1;
+      const intended = speed * dt;
+      if (wantsToMove && movedSq < (intended * 0.25) ** 2) ai.stuckTimer += dt;
+      else ai.stuckTimer = 0;
+      if (ai.stuckTimer > 1.0) {
+        ai.stuckTimer = 0;
+        const wasChase = ai.state === 'chase';
+        spawn(api, { silent: true, dist: wasChase ? 16 : 24 });   // teleport free, keep the pressure if it was hunting
+        if (wasChase) { ai.state = 'chase'; ai.lastKnown.set(S.player.x, 0, S.player.z); }
+        return;
+      }
     }
-    smokeGeo.attributes.position.needsUpdate = true;
 
-    // eyes flare red the moment it sees / is chasing you; faint blue otherwise
+    // eyes flare red the moment it sees / is chasing you; faint otherwise
     const alert = canSee || ai.state === 'chase';
-    eyeMat.color.setHex(alert ? 0xff1500 : 0xcfd8ff);
-    eyeGlow.color.setHex(alert ? 0xff2a10 : 0xbcd0ff);
-    eyeGlow.intensity = alert ? 2.4 : 0.6;
+    body.setAlert(alert);
 
     if (useModel) {
       if (mixer) {
@@ -531,16 +578,7 @@ function createCreature() {
         playClip(ai.state === 'chase' ? 'run' : (len > 0.1 ? 'walk' : 'idle'));
       }
     } else {
-      // legless hover: drifts with a slow sway, arms swinging, head lolling — no footsteps
-      const moving = len > 0.1;
-      const animSpeed = ai.state === 'chase' ? 6 : 2.6;
-      const sway = Math.sin(t * (moving ? animSpeed : 1.0));
-      armL.rotation.x = sway * 0.22; armR.rotation.x = -sway * 0.22;             // opposed arm swing
-      armL.rotation.z = 0.14 + sway * 0.05; armR.rotation.z = -0.14 - sway * 0.05;
-      body.rotation.x = ai.state === 'chase' ? 0.18 : 0.08;                      // deeper hunch when hunting
-      body.rotation.z = Math.sin(t * (moving ? animSpeed * 0.5 : 0.8)) * 0.035;  // slow side roll
-      gaze.rotation.z = Math.sin(t * 0.7) * 0.06; gaze.rotation.x = Math.sin(t * 0.9) * 0.04;   // head loll
-      enemy.position.y += 0.25 + Math.sin(t * (moving ? 3.2 : 1.5)) * 0.05;      // float above the ground
+      body.animate(t, { state: ai.state, moving: len > 0.1, dt });
     }
 
     if (dist < 32) {
@@ -782,33 +820,68 @@ function setDanger(op) { UI.danger.style.opacity = op.toFixed(2); }
 // hand UI hooks to the level for its ambience text (day/night banner, intro line)
 ctx.ui = UI; ctx.showMessage = showMessage;
 
-// procedural rotting-face jumpscare image
-function drawScareFace() {
-  const c = document.createElement('canvas'); c.width = c.height = 768;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 768, 768);
-  const cx = 384, cy = 400;
+// procedural rotting-face jumpscare image — parametric so each level can theme
+// its own monster via level.scareOpts: { skin:[r,g,b], eye:'#rgb', mouth:'gape'|'grin'|'mask',
+// teeth, cap, capDots, maskColor, tint, paintExtra(ctx,s,cx,cy) }.
+function paintScare(ctx, s, o) {
+  const cx = s / 2, cy = s * 0.52;
+  const sk = o.skin || [178, 172, 164];
+  const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); };
+
+  // face mass
   for (let i = 0; i < 26; i++) {
-    ctx.fillStyle = `rgba(${178 - i * 3}, ${172 - i * 3}, ${164 - i * 3}, 0.16)`;
+    ctx.fillStyle = `rgba(${sk[0] - i * 3}, ${sk[1] - i * 3}, ${sk[2] - i * 3}, 0.16)`;
     ctx.beginPath(); ctx.ellipse(cx, cy, 195 - i * 2, 290 - i * 2, 0, 0, Math.PI * 2); ctx.fill();
   }
   for (let i = 0; i < 220; i++) {
     const a = Math.random() * Math.PI * 2, r = Math.random();
     const x = cx + Math.cos(a) * r * 175, y = cy + Math.sin(a) * r * 265;
-    ctx.fillStyle = `rgba(${50 + Math.random() * 50|0}, ${44 + Math.random() * 38|0}, ${40 + Math.random() * 30|0}, ${0.05 + Math.random() * 0.13})`;
+    ctx.fillStyle = `rgba(${50 + Math.random() * 50 | 0}, ${44 + Math.random() * 38 | 0}, ${40 + Math.random() * 30 | 0}, ${0.05 + Math.random() * 0.13})`;
     ctx.beginPath(); ctx.ellipse(x, y, 4 + Math.random() * 22, 4 + Math.random() * 22, Math.random() * Math.PI, 0, Math.PI * 2); ctx.fill();
   }
-  [[-78, -60], [78, -60]].forEach(([ox, oy]) => {
-    for (let i = 0; i < 14; i++) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(cx + ox, cy + oy, 62 - i * 3, 78 - i * 4, 0, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = 'rgba(230,240,255,0.95)'; ctx.beginPath(); ctx.arc(cx + ox + (Math.random() - 0.5) * 10, cy + oy + 8, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(180,200,255,0.4)'; ctx.beginPath(); ctx.arc(cx + ox, cy + oy + 8, 11, 0, Math.PI * 2); ctx.fill();
+
+  // optional cap / hairnet over the crown
+  if (o.cap) {
+    ctx.fillStyle = o.cap; ctx.beginPath(); ctx.ellipse(cx, cy - 150, 215, 160, 0, Math.PI, 0); ctx.fill();
+    if (o.capDots) { ctx.strokeStyle = 'rgba(120,120,120,0.3)'; ctx.lineWidth = 1; for (let i = -10; i <= 10; i++) { ctx.beginPath(); ctx.moveTo(cx + i * 20, cy - 300); ctx.lineTo(cx + i * 20, cy - 150); ctx.stroke(); } }
+  }
+
+  // eyes — sunken sockets with a glowing iris
+  const eyeY = cy - 60;
+  [[-78], [78]].forEach(([ox]) => {
+    for (let i = 0; i < 14; i++) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(cx + ox, eyeY, 62 - i * 3, 78 - i * 4, 0, 0, Math.PI * 2); ctx.fill(); }
+    const eg = ctx.createRadialGradient(cx + ox, eyeY + 8, 0, cx + ox, eyeY + 8, 28);
+    eg.addColorStop(0, o.eye || '#bcd0ff'); eg.addColorStop(0.6, o.eye || '#bcd0ff'); eg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(cx + ox, eyeY + 8, 28, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.beginPath(); ctx.arc(cx + ox + (Math.random() - 0.5) * 8, eyeY + 8, 5, 0, Math.PI * 2); ctx.fill();
   });
+
+  // nose
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.beginPath(); ctx.ellipse(cx - 14, cy + 52, 9, 16, 0.2, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(cx + 14, cy + 52, 9, 16, -0.2, 0, Math.PI * 2); ctx.fill();
-  for (let i = 0; i < 12; i++) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(cx, cy + 160, 78 - i * 4, 110 - i * 6, 0, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = 'rgba(150,140,120,0.7)';
-  for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(cx + i * 20 - 7, cy + 78); ctx.lineTo(cx + i * 20, cy + 105 + Math.random() * 14); ctx.lineTo(cx + i * 20 + 7, cy + 78); ctx.closePath(); ctx.fill(); }
+
+  // mouth
+  const mouth = o.mouth || 'gape';
+  if (mouth === 'mask') {
+    ctx.fillStyle = o.maskColor || '#eef1f0'; rr(cx - 120, cy + 64, 240, 156, 22); ctx.fill();
+    ctx.strokeStyle = 'rgba(120,130,135,0.55)'; ctx.lineWidth = 3;
+    for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(cx - 120, cy + 92 + i * 32); ctx.lineTo(cx + 120, cy + 92 + i * 32); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(120,130,135,0.4)'; ctx.beginPath(); ctx.moveTo(cx - 120, cy + 70); ctx.lineTo(cx - 200, cy + 30); ctx.moveTo(cx + 120, cy + 70); ctx.lineTo(cx + 200, cy + 30); ctx.stroke();
+    ctx.fillStyle = 'rgba(120,20,16,0.5)'; ctx.beginPath(); ctx.ellipse(cx + 16, cy + 150, 46, 30, 0, 0, Math.PI * 2); ctx.fill();   // seeping stain
+  } else if (mouth === 'grin') {
+    ctx.fillStyle = 'rgba(0,0,0,0.88)'; ctx.beginPath();
+    ctx.moveTo(cx - 168, cy + 64); ctx.quadraticCurveTo(cx, cy + 240, cx + 168, cy + 64); ctx.quadraticCurveTo(cx, cy + 120, cx - 168, cy + 64); ctx.fill();
+    ctx.fillStyle = o.teeth || '#f1ecda';
+    for (let i = -7; i <= 7; i++) { const tx = cx + i * 22; ctx.beginPath(); ctx.moveTo(tx - 10, cy + 74); ctx.lineTo(tx, cy + 74 + (16 + Math.random() * 12)); ctx.lineTo(tx + 10, cy + 74); ctx.closePath(); ctx.fill(); }
+    for (let i = -7; i <= 7; i++) { const tx = cx + i * 22; ctx.beginPath(); ctx.moveTo(tx - 10, cy + 158); ctx.lineTo(tx, cy + 158 - (14 + Math.random() * 12)); ctx.lineTo(tx + 10, cy + 158); ctx.closePath(); ctx.fill(); }
+  } else {
+    for (let i = 0; i < 12; i++) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(cx, cy + 160, 78 - i * 4, 110 - i * 6, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = o.teeth || 'rgba(150,140,120,0.7)';
+    for (let i = -3; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(cx + i * 20 - 7, cy + 78); ctx.lineTo(cx + i * 20, cy + 105 + Math.random() * 14); ctx.lineTo(cx + i * 20 + 7, cy + 78); ctx.closePath(); ctx.fill(); }
+  }
+
+  // skin cracks
   ctx.strokeStyle = 'rgba(10,10,14,0.5)';
   for (let i = 0; i < 40; i++) {
     const a = Math.random() * Math.PI * 2; let x = cx + Math.cos(a) * 190, y = cy + Math.sin(a) * 280;
@@ -816,7 +889,16 @@ function drawScareFace() {
     for (let j = 0; j < 5; j++) { x += (Math.random() - 0.5) * 60 - Math.cos(a) * 20; y += (Math.random() - 0.5) * 60 - Math.sin(a) * 20; ctx.lineTo(x, y); }
     ctx.stroke();
   }
-  for (let i = 0; i < 4500; i++) { ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.06})`; ctx.fillRect(Math.random() * 768, Math.random() * 768, 1.5, 1.5); }
+
+  if (o.paintExtra) o.paintExtra(ctx, s, cx, cy);
+  if (o.tint) { ctx.fillStyle = o.tint; ctx.fillRect(0, 0, s, s); }
+  for (let i = 0; i < 4500; i++) { ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.06})`; ctx.fillRect(Math.random() * s, Math.random() * s, 1.5, 1.5); }
+}
+function drawScareFace() {
+  const c = document.createElement('canvas'); c.width = c.height = 768;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 768, 768);
+  paintScare(ctx, 768, level.scareOpts || {});
   return c;
 }
 

@@ -34,6 +34,8 @@ h1 {
 .card:hover { transform: translateY(-6px); box-shadow: 0 20px 50px rgba(0,0,0,0.6); border-color: rgba(255,255,255,0.25); }
 .card.forest    { background: radial-gradient(120% 90% at 50% 10%, #2b4a2a 0%, #0c1810 60%, #060b08 100%); }
 .card.backrooms { background: radial-gradient(120% 90% at 50% 10%, #b59b1e 0%, #5a4d12 55%, #1a160a 100%); }
+.card.koperasi  { background: radial-gradient(120% 90% at 50% 10%, #d4252f 0%, #7a1118 55%, #1a0608 100%); }
+.card.dapur     { background: radial-gradient(120% 90% at 50% 10%, #2f8fd0 0%, #134668 55%, #06121c 100%); }
 .card .icon { font-size: 64px; position: absolute; top: 26px; left: 26px; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.6)); }
 .card h2 { font-size: 26px; letter-spacing: 3px; margin-bottom: 8px; }
 .card p { font-size: 13px; line-height: 1.5; opacity: 0.82; }

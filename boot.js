@@ -1,5 +1,7 @@
 // Boot loader: reads ?map=, themes the overlay, loads the engine + chosen map.
-const map = new URLSearchParams(location.search).get('map') === 'forest' ? 'forest' : 'backrooms';
+const MAPS = ['forest', 'backrooms', 'koperasi', 'dapur'];
+const req = new URLSearchParams(location.search).get('map');
+const map = MAPS.includes(req) ? req : 'backrooms';
 
 const T = {
   forest: {
@@ -18,6 +20,22 @@ const T = {
     start: 'CLICK TO ENTER THE BACKROOMS',
     daynight: '⚠ The Backrooms', icon: '🧃',
   },
+  koperasi: {
+    title: 'Koperasi Desa Merah Putih — After Hours',
+    h1: 'KOPERASI DESA MERAH PUTIH',
+    sub: 'The village co-op is locked for the night. Ten paket sembako glow beneath the buzzing fluorescents. Bag them all to roll up the shutter and escape.<br>But <em>something is browsing the aisles with you</em>.<br>You cannot fight it. You can only run — or hide behind the stacked sacks.',
+    controls: 'MOUSE look · W A S D walk · SHIFT run (stamina) <br>C crouch &amp; hide behind sacks · F flashlight · E collect',
+    start: 'CLICK TO ENTER THE STORE',
+    daynight: '🛒 After hours', icon: '🛒',
+  },
+  dapur: {
+    title: 'Dapur MBG — After Hours',
+    h1: 'DAPUR MBG',
+    sub: 'The free-nutrition catering kitchen was shut down and left to rot. Ten meal trays still glow on the line under dead fluorescents. Bag them all to force the loading-bay door and escape.<br>But <em>the cook never clocked out</em>.<br>You cannot fight it. You can only run — or hide behind the tray stacks.',
+    controls: 'MOUSE look · W A S D walk · SHIFT run (stamina) <br>C crouch &amp; hide behind tray stacks · F flashlight · E collect',
+    start: 'CLICK TO ENTER THE KITCHEN',
+    daynight: '🍱 After hours', icon: '🍱',
+  },
 }[map];
 
 document.title = T.title;
@@ -30,5 +48,5 @@ document.querySelector('#mushroom-count .icon').textContent = T.icon;
 document.getElementById('btn-collect').textContent = T.icon;
 
 const { runGame } = await import('./engine.js');
-const mod = await import(map === 'forest' ? './maps/forest.js' : './maps/backrooms.js');
-runGame(map === 'forest' ? mod.forest : mod.backrooms);
+const mod = await import(`./maps/${map}.js`);
+runGame(mod[map]);

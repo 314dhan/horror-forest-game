@@ -6,7 +6,7 @@
 let flickerHold = 0;
 
 export const backrooms = {
-  cfg: { WORLD_SIZE: 168, CELL: 8, WALL_H: 3.2, WALL_PROB: 0.32, HIDE_COUNT: 22, DUST_COUNT: 220 },
+  cfg: { WORLD_SIZE: 168, CELL: 8, WALL_H: 3.2, WALL_PROB: 0.32, HIDE_COUNT: 22, DUST_COUNT: 220, STALKER_MODEL: null },
   cfgMobile: { HIDE_COUNT: 16, DUST_COUNT: 90 },
   shadows: false,
   fog: { color: 0x6b6033, density: 0.045 },
@@ -14,6 +14,10 @@ export const backrooms = {
   hideHint: 'Something is in here with you. RUN or HIDE (crouch in a dark alcove).',
   itemName: 'Almond water',
   winMessage: '✨ All ten gathered. A fire exit flickers open. ✨',
+  scareOpts: {   // THE SMILER — dingy-yellow husk, glowing eyes, a grin too wide
+    skin: [156, 142, 70], eye: '#fff2a0', mouth: 'grin', teeth: '#efe7c8',
+    tint: 'rgba(150,135,30,0.12)',
+  },
 
   createTextures(ctx) {
     const { makeCanvas, albedoTex, normalTex } = ctx.tex;
@@ -221,6 +225,101 @@ export const backrooms = {
       S.wasNight = true; ui.daynight.textContent = '⚠ The Backrooms';
       showMessage('You noclipped out of reality. Find 10 and escape. Press F for light.', 5000);
     }
+  },
+
+  // ----------------------------------------------------------
+  // CREATURE — THE SMILER: a tall, pale, dingy-yellow husk with absurdly
+  // long dangling arms and a wide glowing grin. Walks (no hover). Supplied
+  // to the engine via createCreatureBody.
+  // ----------------------------------------------------------
+  createCreatureBody({ THREE, enemy }) {
+    const rig = new THREE.Group(); enemy.add(rig);
+    const skin = new THREE.MeshStandardMaterial({ color: 0xb6a878, roughness: 0.85 });   // dingy backrooms-yellow husk
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2a2616, roughness: 0.9 });
+
+    // long thin legs (pivot at hip)
+    const legGeo = new THREE.CylinderGeometry(0.1, 0.07, 1.35, 8); legGeo.translate(0, -0.67, 0);
+    const legL = new THREE.Mesh(legGeo, skin); legL.position.set(-0.18, 1.35, 0);
+    const legR = new THREE.Mesh(legGeo, skin); legR.position.set(0.18, 1.35, 0);
+    const footGeo = new THREE.BoxGeometry(0.2, 0.1, 0.4); footGeo.translate(0, 0, 0.08);
+    const footL = new THREE.Mesh(footGeo, dark); footL.position.y = -1.3; legL.add(footL);
+    const footR = new THREE.Mesh(footGeo, dark); footR.position.y = -1.3; legR.add(footR);
+
+    // gaunt tall torso
+    const torso = new THREE.Group(); torso.position.y = 1.35; rig.add(torso, legL, legR);
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 1.0, 10), skin); chest.position.y = 0.5; torso.add(chest);
+    const ribs = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), skin); ribs.scale.set(1, 0.7, 0.7); ribs.position.y = 0.78; torso.add(ribs);
+
+    // VERY long arms that dangle past the knees (pivot at shoulder)
+    const armGeo = new THREE.CylinderGeometry(0.07, 0.045, 1.7, 8); armGeo.translate(0, -0.85, 0);
+    const armL = new THREE.Mesh(armGeo, skin); armL.position.set(-0.3, 0.92, 0); torso.add(armL);
+    const armR = new THREE.Mesh(armGeo, skin); armR.position.set(0.3, 0.92, 0); torso.add(armR);
+    const handGeo = new THREE.ConeGeometry(0.09, 0.3, 6); handGeo.translate(0, -0.15, 0);   // tapered claw
+    const handL = new THREE.Mesh(handGeo, skin); handL.position.y = -1.7; armL.add(handL);
+    const handR = new THREE.Mesh(handGeo, skin); handR.position.y = -1.7; armR.add(handR);
+
+    // small head with a wide glowing grin + crescent eyes
+    const head = new THREE.Group(); head.position.y = 1.12; torso.add(head);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 14), skin); skull.scale.set(0.95, 1.05, 0.95); head.add(skull);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff0a0, fog: false });
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), eyeMat); eyeL.position.set(-0.07, 0.05, 0.14); eyeL.scale.set(1.4, 0.7, 1); head.add(eyeL);
+    const eyeR = eyeL.clone(); eyeR.position.x = 0.07; head.add(eyeR);
+    const grinMat = new THREE.MeshBasicMaterial({ color: 0xfff4c0, fog: false });
+    const grin = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.022, 6, 12, Math.PI), grinMat);   // upward arc = grin
+    grin.position.set(0, -0.04, 0.15); grin.rotation.z = Math.PI; head.add(grin);
+    const eyeGlow = new THREE.PointLight(0xfff0a0, 0.5, 5, 2); eyeGlow.position.set(0, 0.02, 0.2); head.add(eyeGlow);
+    head.rotation.x = 0.06;
+
+    const proceduralParts = [legL, legR, chest, ribs, armL, armR, handL, handR, skull, eyeL, eyeR, grin, eyeGlow];
+
+    function setAlert(alert) {
+      const c = alert ? 0xff2a10 : 0xfff0a0;
+      eyeMat.color.setHex(c); grinMat.color.setHex(alert ? 0xff5530 : 0xfff4c0);
+      eyeGlow.color.setHex(alert ? 0xff3415 : 0xfff0a0); eyeGlow.intensity = alert ? 2.8 : 0.5;
+    }
+    function animate(t, info) {
+      const moving = info.moving;
+      const sp = info.state === 'chase' ? 7 : 3.2;
+      const ph = t * sp;
+      const swing = Math.sin(ph) * (moving ? 0.7 : 0.03);
+      legL.rotation.x = swing; legR.rotation.x = -swing;
+      footL.rotation.x = -swing * 0.5; footR.rotation.x = swing * 0.5;
+      // arms hang and swing lazily, with a constant creepy dangle sway
+      const dangle = Math.sin(t * 1.6) * 0.08;
+      armL.rotation.x = -swing * 0.5 + dangle; armR.rotation.x = swing * 0.5 - dangle;
+      armL.rotation.z = 0.05 + Math.sin(t * 1.1) * 0.04; armR.rotation.z = -0.05 - Math.sin(t * 1.1) * 0.04;
+      torso.rotation.x = (info.state === 'chase' ? 0.18 : 0.04) + (moving ? Math.abs(Math.sin(ph)) * 0.02 : 0);
+      head.rotation.z = Math.sin(t * 0.9) * 0.12;   // slow unsettling head tilt
+      rig.position.y = moving ? Math.abs(Math.sin(ph)) * 0.06 : 0;
+    }
+    return { proceduralParts, setAlert, animate };
+  },
+
+  // ----------------------------------------------------------
+  // COLLECTIBLE — a glowing carton of almond water
+  // ----------------------------------------------------------
+  buildCollectible({ THREE, beamGeo }) {
+    const g = new THREE.Group();
+    const carton = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.6, 0.34),
+      new THREE.MeshStandardMaterial({ color: 0xf3efe2, roughness: 0.6, emissive: 0xbfe0ff, emissiveIntensity: 0.6 }));
+    carton.position.y = 0.42;
+    const label = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.36),
+      new THREE.MeshStandardMaterial({ color: 0x3a78c8, roughness: 0.5, emissive: 0x1c4fa0, emissiveIntensity: 0.4 }));
+    label.position.y = 0.42;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe0e0e0, roughness: 0.4 }));
+    cap.position.set(0.09, 0.76, 0.09);
+    const light = new THREE.PointLight(0xbfe0ff, 4, 12, 2); light.position.y = 0.7;
+    const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    g.add(carton, label, cap, light, beam);
+    function pulse(t, nf) {
+      const p = 1.0 + Math.sin(t * 2.4 + g.position.x) * 0.45;
+      carton.material.emissiveIntensity = 0.4 + p * 0.4 + nf * 0.6;
+      light.intensity = 3 + p * 2 + nf * 3;
+      beam.material.opacity = 0.10 + nf * 0.14 + Math.sin(t * 1.8 + g.position.z) * 0.04;
+      g.rotation.y = t * 0.5;
+    }
+    return { group: g, pulse };
   },
 
   startAmbient(actx, S) {

@@ -4,12 +4,14 @@ A browser horror game built on [Three.js](https://threejs.org/). The plot is a N
 
 No build step. No `npm install`. No 4GB `node_modules` black hole. Three.js shows up from a CDN like a responsible adult, and the whole game is basically a handful of text files pretending to be a video game.
 
-Two maps, one engine, infinite regret:
+Four maps, one engine, infinite regret — each with its own stalker:
 
-| Map | Vibe | Where to cower | Lighting | The 10 Things™ |
-|-----|------|----------------|----------|----------------|
-| 🌲 **Whispering Pines** | Cozy forest that turns on you the second the sun clocks out | Crouch in a bush like a frightened raccoon | Day → night; the thing wakes up at night (rude) | Golden mushroom |
-| 🚪 **The Backrooms** | Endless yellow rooms that smell like a 1997 dentist office | Crouch in a dark alcove and pray | Always "night," because the thing never sleeps and neither will you | Almond water (do not ask why) |
+| Map | Vibe | Stalker | Where to cower | The 10 Things™ |
+|-----|------|---------|----------------|----------------|
+| 🌲 **Whispering Pines** | Cozy forest that turns on you the second the sun clocks out | Floating faceless wraith | Crouch in a bush like a frightened raccoon | Golden mushroom |
+| 🚪 **The Backrooms** | Endless yellow rooms that smell like a 1997 dentist office | The Smiler — tall, long-armed, grinning | Crouch in a dark alcove and pray | Almond water (do not ask why) |
+| 🛒 **Koperasi Desa Merah Putih** | Indonesian village co-op locked up after hours — red-and-white aisles of rice, cooking oil and green gas bottles | The night warden in a red apron | Crouch behind a stack of rice sacks | Paket sembako |
+| 🍱 **Dapur MBG** | Abandoned free-nutrition catering kitchen, shut down and left to rot — stainless tray-racks and cold stockpots on a blue epoxy floor | The cook, stooped, masked, dragging a cleaver | Crouch behind a stack of steel trays | Meal tray (nampan) |
 
 ---
 
@@ -94,7 +96,9 @@ forest-game/
 ├── engine.js         The brain. The whole brain. ~1000 lines of brain.
 ├── maps/
 │   ├── forest.js     Whispering Pines level module
-│   └── backrooms.js  The Backrooms level module
+│   ├── backrooms.js  The Backrooms level module
+│   ├── koperasi.js   Koperasi Desa Merah Putih level module
+│   └── dapur.js      Dapur MBG level module
 └── models/
     ├── README.txt    How to bolt your own Blender monster on
     └── stalker.glb   (optional) your custom horror, if you're fancy
@@ -106,7 +110,7 @@ forest-game/
 
 **Engine brings:** renderer/scene/camera, movement + collision + rock-climbing, the stalker AI (stalk → chase → search → emotional damage), the collectibles, fully synthesized audio, the day/night hook, all input (keyboard, mouse, and a complete touch rig), the HUD, and the jumpscare/win/lose screens.
 
-**Each level brings:** `cfg` / `cfgMobile` (world size + how much stuff), `height(x,z)` terrain, `createTextures` / `setupLights` / `createGround` / `createWorld`, `updateAmbience` (drives `S.nightFactor` + lighting), and optional `startAmbient` audio. `createWorld` hands back colliders, walls, `openCells`, plus `segBlocked` (line of sight) and `findPath` (A*) so the monster can pathfind instead of hugging trees.
+**Each level brings:** `cfg` / `cfgMobile` (world size + how much stuff), `height(x,z)` terrain, `createTextures` / `setupLights` / `createGround` / `createWorld`, `updateAmbience` (drives `S.nightFactor` + lighting), and optional `startAmbient` audio. `createWorld` hands back colliders, walls, `openCells`, plus `segBlocked` (line of sight) and `findPath` (A*) so the monster can pathfind instead of hugging trees. A level can also override the **monster** (`createCreatureBody` → its own rigged procedural body + walk/alert animation) and the **collectible** (`buildCollectible` → its own glowing pickup) — that's how the co-op gets a legged night warden and parcels of sembako instead of a floating wraith and mushrooms.
 
 That's how one ~1000-line engine runs both "peaceful woods, oh no" and "cursed IKEA forever."
 
