@@ -448,7 +448,7 @@ function createCreature() {
       ai.state = 'stalk'; ai.detectTimer = 0;
     } else {
       if (S.nightFactor > 0.6 && !ai.active && !S.gameOver) spawn(api);
-      if (S.nightFactor < 0.25 && ai.active) { despawn(); api.showMessage('Dawn breaks. It retreats... for now.', 3500); }
+      if (S.nightFactor < 0.25 && ai.active) { despawn(); if (level.retreatMessage !== '') api.showMessage(level.retreatMessage || 'Dawn breaks. It retreats... for now.', 3500); }
     }
     if (!ai.active) { api.setDanger(0); api.audio.setDread(0); hideDebug(); return; }
 

@@ -3,7 +3,7 @@
 // fluorescent buzz, constant dread (always "night").
 // Consumed by engine.js runGame().
 // ============================================================
-let flickerHold = 0;
+let flickerHold = 0, cycleT = 0, wasDark = false;
 
 export const backrooms = {
   cfg: { WORLD_SIZE: 168, CELL: 8, WALL_H: 3.2, WALL_PROB: 0.32, HIDE_COUNT: 22, DUST_COUNT: 220, STALKER_MODEL: null },
@@ -212,19 +212,37 @@ export const backrooms = {
 
   updateAmbience(dt, ctx) {
     const { S, lvl, ui, showMessage } = ctx;
-    S.nightFactor = 1;   // always "night" — the entity never leaves
+    S.nightFactor = 1;   // the entity never leaves these halls
+
+    // atmospheric brown-out: mostly lit, with sudden dark spells for dread.
+    // Lighting only — it does NOT control the stalker.
+    cycleT += dt;
+    const LIT = 30, DARK = 12, FADE = 3, period = LIT + DARK;
+    const tt = cycleT % period;
+    let dk;
+    if (tt < LIT - FADE) dk = 0;
+    else if (tt < LIT) dk = (tt - (LIT - FADE)) / FADE;
+    else if (tt < period - FADE) dk = 1;
+    else dk = 1 - (tt - (period - FADE)) / FADE;
+
     flickerHold -= dt;
     if (flickerHold <= 0) flickerHold = 0.4 + Math.random() * 4.5;
     const buzz = 0.95 + Math.sin(performance.now() * 0.05) * 0.05;
-    const glitch = (flickerHold < 0.12 || Math.random() < 0.02) ? (0.25 + Math.random() * 0.5) : 1.0;
+    const transition = dk > 0.05 && dk < 0.95;
+    const glitch = (flickerHold < 0.12 || Math.random() < (transition ? 0.28 : 0.02)) ? (0.25 + Math.random() * 0.5) : 1.0;
     const f = buzz * glitch;
-    lvl.hemi.intensity = 0.6 * f;
-    lvl.ambient.intensity = 0.42 * f;
-    if (lvl.panelMat) lvl.panelMat.color.setRGB(f, 0.97 * f, 0.82 * f);
+    const lit = 1 - dk * 0.9;
+    lvl.hemi.intensity = (0.1 + 0.5 * lit) * f;
+    lvl.ambient.intensity = (0.07 + 0.35 * lit) * f;
+    if (lvl.panelMat) { const p = lit * f; lvl.panelMat.color.setRGB(p, 0.97 * p, 0.82 * p); }
+
     if (S.locked && !S.wasNight) {
       S.wasNight = true; ui.daynight.textContent = '⚠ The Backrooms';
-      showMessage('You noclipped out of reality. Find 10 and escape. Press F for light.', 5000);
+      showMessage('You noclipped out of reality. Find 10 and escape — and the lights do not hold. Press F for light.', 5200);
     }
+    const dark = dk > 0.6;
+    if (dark && !wasDark) { wasDark = true; ui.daynight.textContent = '🛑 LIGHTS OUT'; showMessage('The fluorescents brown out — it is right there in the dark.', 2800); }
+    else if (!dark && wasDark) { wasDark = false; ui.daynight.textContent = '⚠ The Backrooms'; showMessage('The hum returns. The lights hold... for now.', 2000); }
   },
 
   // ----------------------------------------------------------

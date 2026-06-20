@@ -5,7 +5,7 @@
 // fluorescents. The night warden walks the aisles. Bag ten paket sembako
 // and slip out through the shutter. Consumed by engine.js runGame().
 // ============================================================
-let flickerHold = 0;
+let flickerHold = 0, cycleT = 0, wasDark = false;
 
 export const koperasi = {
   cfg: {
@@ -469,19 +469,37 @@ export const koperasi = {
   // ----------------------------------------------------------
   updateAmbience(dt, ctx) {
     const { S, lvl, ui, showMessage } = ctx;
-    S.nightFactor = 1;   // the store never reopens — the warden is always walking
+    S.nightFactor = 1;   // the warden always walks the aisles — it never leaves
+
+    // atmospheric power flicker: mostly lit, with sudden dark spells for dread.
+    // This only drives the lighting; it does NOT control the stalker.
+    cycleT += dt;
+    const LIT = 28, DARK = 12, FADE = 2.5, period = LIT + DARK;
+    const tt = cycleT % period;
+    let dk;
+    if (tt < LIT - FADE) dk = 0;
+    else if (tt < LIT) dk = (tt - (LIT - FADE)) / FADE;
+    else if (tt < period - FADE) dk = 1;
+    else dk = 1 - (tt - (period - FADE)) / FADE;
+
     flickerHold -= dt;
     if (flickerHold <= 0) flickerHold = 0.6 + Math.random() * 5.5;
     const hum = 0.97 + Math.sin(performance.now() * 0.04) * 0.03;
-    const glitch = (flickerHold < 0.1 || Math.random() < 0.012) ? (0.35 + Math.random() * 0.45) : 1.0;
+    const transition = dk > 0.05 && dk < 0.95;
+    const glitch = (flickerHold < 0.1 || Math.random() < (transition ? 0.25 : 0.012)) ? (0.25 + Math.random() * 0.5) : 1.0;
     const f = hum * glitch;
-    lvl.hemi.intensity = 0.85 * f;
-    lvl.ambient.intensity = 0.55 * f;
-    if (lvl.panelMat) lvl.panelMat.color.setRGB(f, 0.97 * f, 0.9 * f);
+    const lit = 1 - dk * 0.9;
+    lvl.hemi.intensity = (0.14 + 0.72 * lit) * f;
+    lvl.ambient.intensity = (0.1 + 0.46 * lit) * f;
+    if (lvl.panelMat) { const p = lit * f; lvl.panelMat.color.setRGB(p, 0.97 * p, 0.9 * p); }
+
     if (S.locked && !S.wasNight) {
       S.wasNight = true; ui.daynight.textContent = '🛒 After hours';
-      showMessage('The lights buzz. The shutter is locked. Bag 10 paket sembako to get out. Press F for light.', 5000);
+      showMessage('Bag 10 paket sembako. The warden walks the aisles — and the lights keep failing. Press F for light.', 5200);
     }
+    const dark = dk > 0.6;
+    if (dark && !wasDark) { wasDark = true; ui.daynight.textContent = '🛑 LIGHTS OUT'; showMessage('The lights die — it is still in here with you.', 2800); }
+    else if (!dark && wasDark) { wasDark = false; ui.daynight.textContent = '🛒 After hours'; showMessage('The lights flicker back on.', 2000); }
   },
 
   // ----------------------------------------------------------

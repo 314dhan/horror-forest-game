@@ -4,7 +4,7 @@
 // gone tacky, trays of food left to rot. Something still works the line.
 // Bag ten meal trays and find the way out. Consumed by engine.js runGame().
 // ============================================================
-let flickerHold = 0;
+let flickerHold = 0, cycleT = 0, wasDark = false;
 
 export const dapur = {
   cfg: {
@@ -461,19 +461,37 @@ export const dapur = {
   // ----------------------------------------------------------
   updateAmbience(dt, ctx) {
     const { S, lvl, ui, showMessage } = ctx;
-    S.nightFactor = 1;
+    S.nightFactor = 1;   // the cook is always on the line — it never leaves
+
+    // atmospheric power flicker: mostly lit, with sudden dark spells for dread.
+    // Lighting only — it does NOT control the stalker.
+    cycleT += dt;
+    const LIT = 28, DARK = 12, FADE = 2.5, period = LIT + DARK;
+    const tt = cycleT % period;
+    let dk;
+    if (tt < LIT - FADE) dk = 0;
+    else if (tt < LIT) dk = (tt - (LIT - FADE)) / FADE;
+    else if (tt < period - FADE) dk = 1;
+    else dk = 1 - (tt - (period - FADE)) / FADE;
+
     flickerHold -= dt;
     if (flickerHold <= 0) flickerHold = 0.6 + Math.random() * 5.5;
     const hum = 0.97 + Math.sin(performance.now() * 0.04) * 0.03;
-    const glitch = (flickerHold < 0.1 || Math.random() < 0.012) ? (0.35 + Math.random() * 0.45) : 1.0;
+    const transition = dk > 0.05 && dk < 0.95;
+    const glitch = (flickerHold < 0.1 || Math.random() < (transition ? 0.25 : 0.012)) ? (0.25 + Math.random() * 0.5) : 1.0;
     const f = hum * glitch;
-    lvl.hemi.intensity = 0.82 * f;
-    lvl.ambient.intensity = 0.5 * f;
-    if (lvl.panelMat) lvl.panelMat.color.setRGB(0.95 * f, 0.97 * f, f);
+    const lit = 1 - dk * 0.9;
+    lvl.hemi.intensity = (0.13 + 0.7 * lit) * f;
+    lvl.ambient.intensity = (0.09 + 0.44 * lit) * f;
+    if (lvl.panelMat) { const p = lit * f; lvl.panelMat.color.setRGB(0.95 * p, 0.97 * p, p); }
+
     if (S.locked && !S.wasNight) {
       S.wasNight = true; ui.daynight.textContent = '🍱 After hours';
-      showMessage('The fridges hum. The cook is still on the line. Bag 10 meal trays to get out. Press F for light.', 5000);
+      showMessage('Bag 10 meal trays. The cook is still on the line — and the lights keep dying. Press F for light.', 5200);
     }
+    const dark = dk > 0.6;
+    if (dark && !wasDark) { wasDark = true; ui.daynight.textContent = '🛑 LIGHTS OUT'; showMessage('The lights die — the cook is still on the line.', 2800); }
+    else if (!dark && wasDark) { wasDark = false; ui.daynight.textContent = '🍱 After hours'; showMessage('The fluorescents flicker back on.', 2000); }
   },
 
   // ----------------------------------------------------------
