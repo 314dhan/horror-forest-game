@@ -12,7 +12,8 @@ body {
   gap: 34px;
   min-height: 100%;
   padding: 24px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 h1 {
   font-size: clamp(28px, 6vw, 54px);
@@ -40,4 +41,18 @@ h1 {
 .card h2 { font-size: 26px; letter-spacing: 3px; margin-bottom: 8px; }
 .card p { font-size: 13px; line-height: 1.5; opacity: 0.82; }
 .card .play { margin-top: 16px; font-size: 13px; letter-spacing: 2px; font-weight: 700; opacity: 0.9; }
-.foot { opacity: 0.4; font-size: 12px; letter-spacing: 1px; }
+.foot { opacity: 0.4; font-size: 12px; letter-spacing: 1px; text-align: center; }
+
+/* phones: stack cards full-width, auto-height, and let the page scroll */
+@media (max-width: 760px) {
+  body { justify-content: flex-start; gap: 18px; padding: 22px 14px 40px; }
+  .tag { margin-top: -10px; }
+  .cards { gap: 14px; width: 100%; }
+  .card {
+    width: 100%; max-width: 460px; height: auto; min-height: 162px;
+    padding: 18px 18px 18px 74px;   /* leave room for the corner icon */
+  }
+  .card .icon { font-size: 40px; top: 16px; left: 18px; }
+  .card h2 { font-size: 20px; letter-spacing: 2px; }
+  .card p { font-size: 12.5px; }
+}

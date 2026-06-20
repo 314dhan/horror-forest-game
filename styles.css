@@ -109,11 +109,13 @@
     background: radial-gradient(ellipse at center, rgba(10,18,8,0.85) 0%, rgba(2,5,2,0.97) 100%);
     font-family: Georgia, serif; color: #d8d2bc; cursor: pointer;
     transition: opacity 0.8s ease;
+    padding: 24px; overflow-y: auto;
   }
   #overlay.hidden { opacity: 0; pointer-events: none; }
   #overlay h1 {
-    font-size: 50px; font-weight: normal; letter-spacing: 8px; color: #e9e2c8;
+    font-size: clamp(26px, 6vw, 50px); font-weight: normal; letter-spacing: 8px; color: #e9e2c8;
     text-shadow: 0 0 30px rgba(180, 220, 140, 0.35);
+    max-width: 100%; text-align: center; word-break: break-word;
   }
   #overlay .sub { margin-top: 12px; font-size: 16px; font-style: italic; opacity: 0.78; text-align: center; line-height: 1.7; max-width: 560px; }
   #overlay .sub em { color: #d88; }
@@ -123,6 +125,14 @@
   }
   #overlay .start { margin-top: 34px; font-size: 19px; letter-spacing: 3px; animation: pulse 2.2s infinite; }
   @keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+  /* phones: tighten the intro so long map titles + controls fit */
+  @media (max-width: 760px) {
+    #overlay h1 { letter-spacing: 3px; }
+    #overlay .sub { font-size: 14px; line-height: 1.5; margin-top: 10px; }
+    #overlay .controls { margin-top: 20px; font-size: 12px; line-height: 1.7; }
+    #overlay .start { margin-top: 22px; font-size: 17px; }
+  }
 
   #jumpscare {
     position: fixed; inset: 0; z-index: 40; background: #000;
