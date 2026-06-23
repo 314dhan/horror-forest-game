@@ -6,7 +6,8 @@
 let flickerHold = 0, cycleT = 0, wasDark = false;
 
 export const backrooms = {
-  cfg: { WORLD_SIZE: 168, CELL: 8, WALL_H: 3.2, WALL_PROB: 0.32, HIDE_COUNT: 22, DUST_COUNT: 220, STALKER_MODEL: null },
+  cfg: { WORLD_SIZE: 168, CELL: 8, WALL_H: 3.2, WALL_PROB: 0.32, HIDE_COUNT: 22, DUST_COUNT: 220,
+    STALKER_MODEL: 'models/stalker_backrooms.glb', STALKER_SCALE: 0.82, STALKER_YAW: 0 },
   cfgMobile: { HIDE_COUNT: 16, DUST_COUNT: 90 },
   shadows: false,
   fog: { color: 0x6b6033, density: 0.045 },

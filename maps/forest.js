@@ -12,6 +12,12 @@ export const forest = {
   itemName: 'Golden mushroom',
   winMessage: '✨ All ten gathered. The forest releases you. You survived. ✨',
 
+  // The forest stalker is supplied by models/stalker.glb. Return an inert body so the engine
+  // skips its built-in procedural wraith (and the stray smoke puff it leaves behind).
+  createCreatureBody() {
+    return { proceduralParts: [], setAlert() {}, animate() {} };
+  },
+
   height(x, z, n) {
     const nx = x * 0.012, nz = z * 0.012;
     let h = n.fbm(nx, nz, 5) * 14 - 7;

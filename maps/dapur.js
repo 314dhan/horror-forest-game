@@ -10,7 +10,7 @@ export const dapur = {
   cfg: {
     WORLD_SIZE: 114, CELL: 6, WALL_H: 3.6, SHELF_H: 2.3, WALL_PROB: 0.30,
     HIDE_COUNT: 20, DUST_COUNT: 180,
-    STALKER_MODEL: null,
+    STALKER_MODEL: 'models/stalker_dapur.glb', STALKER_SCALE: 0.88, STALKER_YAW: 0,
   },
   cfgMobile: { WALL_PROB: 0.27, HIDE_COUNT: 14, DUST_COUNT: 80 },
   shadows: false,

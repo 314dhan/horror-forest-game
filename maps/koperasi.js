@@ -11,7 +11,7 @@ export const koperasi = {
   cfg: {
     WORLD_SIZE: 120, CELL: 6, WALL_H: 3.4, SHELF_H: 2.4, WALL_PROB: 0.30,
     HIDE_COUNT: 20, DUST_COUNT: 180,
-    STALKER_MODEL: null,   // use the level's own procedural warden, not models/stalker.glb
+    STALKER_MODEL: 'models/stalker_koperasi.glb', STALKER_SCALE: 0.82, STALKER_YAW: 0,
   },
   cfgMobile: { WALL_PROB: 0.27, HIDE_COUNT: 14, DUST_COUNT: 80 },
   shadows: false,
